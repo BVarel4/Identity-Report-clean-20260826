@@ -1,5 +1,6 @@
 """Helpers compartidos para IO, enlaces Falcon y salida en consola."""
 
+import atexit
 import csv
 import json
 import os
@@ -31,6 +32,107 @@ ANSI_CODES = {
     "white": "\033[97m",
 }
 
+# Paleta neon del proyecto. Cada entrada declara el color RGB de referencia y su
+# equivalente en la paleta ANSI clasica de 16 colores. El tono real que se emite
+# depende de la profundidad de color detectada en la terminal.
+NEON_PALETTE = {
+    "blue": ((37, 99, 235), "34"),
+    "bright_blue": ((77, 159, 255), "94"),
+    "cyan": ((0, 184, 196), "36"),
+    "bright_cyan": ((0, 240, 255), "96"),
+    "green": ((34, 197, 94), "32"),
+    "bright_green": ((57, 255, 20), "92"),
+    "red": ((224, 27, 27), "31"),
+    "bright_red": ((255, 59, 59), "91"),
+    "yellow": ((209, 154, 0), "33"),
+    "bright_yellow": ((255, 179, 0), "93"),
+    "magenta": ((194, 30, 115), "35"),
+    "bright_magenta": ((255, 46, 151), "95"),
+    "violet": ((168, 85, 247), "95"),
+    "white": ((229, 231, 235), "97"),
+    "gray": ((107, 114, 128), "90"),
+    "steel": ((75, 85, 99), "90"),
+}
+
+# Juegos de glifos. El set unicode usa exclusivamente Box Drawing (U+2500-257F)
+# y Block Elements (U+2580-259F), que son de ancho fijo de una celda en cualquier
+# terminal monoespaciada. Se evitan dingbats como U+2714 porque tienen variante
+# emoji y romperian la alineacion de columnas.
+GLYPH_SETS = {
+    "unicode": {
+        "frame_tl": "┏",
+        "frame_tr": "┓",
+        "frame_bl": "┗",
+        "frame_br": "┛",
+        "frame_h": "━",
+        "frame_v": "┃",
+        "rail": "┃",
+        "rail_open": "┣",
+        "rail_close": "┗",
+        "rail_h": "━",
+        "section_mark": "◆",
+        "flow": "▶",
+        "bullet": "▪",
+        "chip_l": "▐",
+        "chip_r": "▌",
+        "field": "▏",
+        "meter_l": "▐",
+        "meter_r": "▌",
+        "meter_full": "█",
+        "meter_empty": "░",
+        # Se omite U+258C a proposito: es el mismo glifo que meter_r y el bloque
+        # parcial quedaria pegado al cierre del medidor, dificil de distinguir.
+        "meter_partials": " ▏▎▍▋▊▉",
+        "ramp": "░▒▓█",
+        "ramp_rev": "█▓▒░",
+        "trace_l": "⟨",
+        "trace_r": "⟩",
+        "sep": "·",
+        "tone_info": "▸",
+        "tone_success": "◆",
+        "tone_warning": "▲",
+        "tone_error": "▮",
+        "lbl_page": "p",
+        "lbl_delta": "Δ",
+        "lbl_sigma": "Σ",
+    },
+    "ascii": {
+        "frame_tl": "+",
+        "frame_tr": "+",
+        "frame_bl": "+",
+        "frame_br": "+",
+        "frame_h": "-",
+        "frame_v": "|",
+        "rail": "|",
+        "rail_open": "+",
+        "rail_close": "+",
+        "rail_h": "-",
+        "section_mark": "*",
+        "flow": ">",
+        "bullet": "-",
+        "chip_l": "[",
+        "chip_r": "]",
+        "field": "|",
+        "meter_l": "[",
+        "meter_r": "]",
+        "meter_full": "#",
+        "meter_empty": ".",
+        "meter_partials": " ",
+        "ramp": "..::",
+        "ramp_rev": "::..",
+        "trace_l": "[",
+        "trace_r": "]",
+        "sep": "//",
+        "tone_info": ">>",
+        "tone_success": "++",
+        "tone_warning": "!!",
+        "tone_error": "XX",
+        "lbl_page": "page=",
+        "lbl_delta": "signal=",
+        "lbl_sigma": "total=",
+    },
+}
+
 TONE_LABELS = {
     "info": "SIGNAL",
     "success": "OK",
@@ -38,23 +140,31 @@ TONE_LABELS = {
     "error": "FAIL",
 }
 
+TONE_COLORS = {
+    "info": "bright_cyan",
+    "success": "bright_green",
+    "warning": "bright_yellow",
+    "error": "bright_red",
+}
+
 SECTION_THEMES = {
     "pipeline": ("PHASE 0/5", "PRE-FLIGHT", "bright_cyan"),
     "fase discovery": ("PHASE 1/5", "DISCOVERY MATRIX", "bright_cyan"),
-    "fase detail": ("PHASE 2/5", "DETAIL EXTRACTION", "bright_cyan"),
-    "render final": ("PHASE 3/5", "REPORT SYNTHESIS", "bright_cyan"),
+    "fase detail": ("PHASE 2/5", "DETAIL EXTRACTION", "violet"),
+    "render final": ("PHASE 3/5", "REPORT SYNTHESIS", "bright_magenta"),
     "auditoria del parseo": ("PHASE 4/5", "AUDIT TRACE", "bright_yellow"),
     "top riesgos": ("PANEL", "TOP RISK SIGNALS", "bright_cyan"),
-    "archivos generados": ("PANEL", "ARTIFACT MANIFEST", "bright_cyan"),
+    "archivos generados": ("PANEL", "ARTIFACT MANIFEST", "bright_green"),
     "advertencias": ("PANEL", "WARNING BUS", "bright_yellow"),
-    "resumen final": ("PHASE 5/5", "INTEGRITY CHECK", "bright_cyan"),
+    "resumen final": ("PHASE 5/5", "INTEGRITY CHECK", "bright_magenta"),
 }
 
 SESSION_BOOT_TIME = datetime.now()
 STATUS_LABEL_WIDTH = 24
 PROGRESS_LABEL_WIDTH = 14
 PROGRESS_METER_WIDTH = 22
-NEON_RULE = "-"
+GRADIENT_START = "bright_cyan"
+GRADIENT_END = "bright_magenta"
 MISSION_BANNER = [
     "       ___ ____  _____ _   _ _____ ___ _______   __   ____  ___ ____  _  __",
     "      |_ _|  _ \\| ____| \\ | |_   _|_ _|_   _\\ \\ / /  |  _ \\|_ _/ ___|| |/ /",
@@ -234,6 +344,11 @@ def resolve_falcon_console_base_url(base_url: str) -> str:
     return "https://falcon.crowdstrike.com"
 
 
+def ascii_only() -> bool:
+    """Return whether the operator forced plain ASCII console output."""
+    return os.getenv("FALCON_CONSOLE_ASCII", "").strip().lower() not in {"", "0", "false", "no"}
+
+
 def supports_color() -> bool:
     """Return whether ANSI colors should be used for console output."""
     return sys.stdout.isatty() and os.getenv("NO_COLOR") is None
@@ -241,20 +356,171 @@ def supports_color() -> bool:
 
 def supports_unicode_output() -> bool:
     """Return whether the current console encoding supports Unicode glyphs."""
+    if ascii_only():
+        return False
+
     encoding = (sys.stdout.encoding or "").lower()
     return "utf" in encoding or "65001" in encoding
 
 
+def color_depth() -> int:
+    """Detect how many colors the current terminal can render."""
+    if not supports_color():
+        return 0
+
+    if os.getenv("COLORTERM", "").strip().lower() in {"truecolor", "24bit"}:
+        return 16777216
+
+    term = os.getenv("TERM", "").strip().lower()
+    if "direct" in term:
+        return 16777216
+    if "256color" in term:
+        return 256
+
+    return 16
+
+
+def glyph_set() -> dict:
+    """Return the active glyph table for the current console capabilities."""
+    return GLYPH_SETS["unicode" if supports_unicode_output() else "ascii"]
+
+
+def sym(name: str) -> str:
+    """Resolve a single glyph by logical name using the active glyph table."""
+    return glyph_set().get(name, "")
+
+
+def rgb_to_256(rgb: tuple[int, int, int]) -> int:
+    """Quantize an RGB triplet into the xterm 256-color palette."""
+    red, green, blue = rgb
+
+    if max(rgb) - min(rgb) <= 12:
+        if red < 8:
+            return 16
+        if red > 248:
+            return 231
+        return 232 + round((red - 8) / 247 * 23)
+
+    return (
+        16
+        + 36 * round(red / 255 * 5)
+        + 6 * round(green / 255 * 5)
+        + round(blue / 255 * 5)
+    )
+
+
+def fg_code(color: str) -> str:
+    """Build the ANSI foreground escape for a palette color at the detected depth."""
+    depth = color_depth()
+    if depth == 0:
+        return ""
+
+    entry = NEON_PALETTE.get(color)
+    if entry is None:
+        return ANSI_CODES.get(color, "")
+
+    rgb, legacy_code = entry
+
+    if depth >= 16777216:
+        return f"\033[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m"
+    if depth >= 256:
+        return f"\033[38;5;{rgb_to_256(rgb)}m"
+
+    return f"\033[{legacy_code}m"
+
+
+def rgb_escape(rgb: tuple[int, int, int]) -> str:
+    """Build a foreground escape for an exact RGB triplet, when the depth allows it."""
+    depth = color_depth()
+
+    if depth >= 16777216:
+        return f"\033[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m"
+    if depth >= 256:
+        return f"\033[38;5;{rgb_to_256(rgb)}m"
+
+    # Con 16 colores no hay forma de expresar un RGB arbitrario.
+    return ""
+
+
+def palette_rgb(color: str) -> tuple[int, int, int]:
+    """Return the reference RGB triplet declared for a palette color."""
+    entry = NEON_PALETTE.get(color)
+    if entry is None:
+        return NEON_PALETTE[GRADIENT_START][0]
+    return entry[0]
+
+
 def colorize(text: str, color: str, bold: bool = False) -> str:
     """Apply ANSI color and optional bold formatting when supported."""
-    if not supports_color():
+    if not supports_color() or not text:
         return text
 
-    prefix = ANSI_CODES.get(color, "")
+    prefix = fg_code(color)
     if bold:
         prefix = ANSI_CODES["bold"] + prefix
 
+    if not prefix:
+        return text
+
     return f"{prefix}{text}{ANSI_CODES['reset']}"
+
+
+def colorize_rgb(
+    text: str,
+    rgb: tuple[int, int, int],
+    bold: bool = False,
+    fallback: str = GRADIENT_START,
+) -> str:
+    """Paint text with an exact RGB color, degrading to a palette color on 16-color terminals."""
+    if not supports_color() or not text:
+        return text
+
+    escape = rgb_escape(rgb)
+    if not escape:
+        return colorize(text, fallback, bold=bold)
+
+    prefix = (ANSI_CODES["bold"] if bold else "") + escape
+    return f"{prefix}{text}{ANSI_CODES['reset']}"
+
+
+def blend_rgb(
+    start: tuple[int, int, int],
+    end: tuple[int, int, int],
+    ratio: float,
+) -> tuple[int, int, int]:
+    """Interpolate linearly between two RGB triplets."""
+    clamped = max(0.0, min(1.0, ratio))
+    return tuple(round(a + (b - a) * clamped) for a, b in zip(start, end))
+
+
+def colorize_gradient(
+    text: str,
+    start: str = GRADIENT_START,
+    end: str = GRADIENT_END,
+    bold: bool = False,
+) -> str:
+    """Paint text with a per-character neon gradient between two palette colors."""
+    if not supports_color() or not text:
+        return text
+
+    if color_depth() <= 16:
+        return colorize(text, start, bold=bold)
+
+    start_rgb = palette_rgb(start)
+    end_rgb = palette_rgb(end)
+    span = max(1, len(text) - 1)
+    bold_prefix = ANSI_CODES["bold"] if bold else ""
+
+    chunks = []
+    for index, char in enumerate(text):
+        if char == " ":
+            chunks.append(char)
+            continue
+
+        escape = rgb_escape(blend_rgb(start_rgb, end_rgb, index / span))
+        chunks.append(f"{bold_prefix}{escape}{char}")
+
+    return "".join(chunks) + ANSI_CODES["reset"]
 
 
 def console_width(default: int = 96) -> int:
@@ -265,19 +531,55 @@ def console_width(default: int = 96) -> int:
 
 def glyph(unicode_text: str, ascii_text: str) -> str:
     """Choose a Unicode glyph when supported, otherwise use ASCII fallback."""
-    return ascii_text
+    return unicode_text if supports_unicode_output() else ascii_text
 
 
-def make_rule(width: int = 42, char: str = "=") -> str:
-    """Build a decorative ASCII rule for consistent Windows console output."""
+def make_rule(width: int = 42, char: str = "") -> str:
+    """Build a decorative horizontal rule using the active glyph set."""
     safe_width = max(12, width)
-    marker = "-" if char in {"=", "-"} else char
+    marker = char or sym("rail_h")
     return marker * safe_width
 
 
 def make_panel_prefix(label: str) -> str:
     """Render a short cyberpunk-style panel tag."""
-    return f"[ {label} ]"
+    return f"{sym('chip_l')} {label} {sym('chip_r')}"
+
+
+_RAIL_IS_OPEN = False
+_RAIL_COLOR = GRADIENT_START
+
+
+def rail_prefix() -> str:
+    """Return the vertical rail prefix while a section is open."""
+    if not _RAIL_IS_OPEN:
+        return ""
+    return colorize(f"{sym('rail')} ", "steel")
+
+
+def open_rail(color: str = GRADIENT_START) -> None:
+    """Mark the section rail as active so following rows are attached to it."""
+    global _RAIL_IS_OPEN, _RAIL_COLOR
+    _RAIL_IS_OPEN = True
+    _RAIL_COLOR = color
+
+
+def close_rail() -> None:
+    """Close the active section rail, if any, with an elbow that fades out."""
+    global _RAIL_IS_OPEN
+    if not _RAIL_IS_OPEN:
+        return
+
+    _RAIL_IS_OPEN = False
+    print(
+        colorize(sym("rail_close"), "steel")
+        + colorize_gradient(sym("rail_h") * 6, _RAIL_COLOR, "steel")
+    )
+
+
+# El pipeline no expone un cierre explicito de consola, por lo que el riel de la
+# ultima seccion se cierra al terminar el proceso, incluso si termina por error.
+atexit.register(close_rail)
 
 
 def format_runtime() -> str:
@@ -315,8 +617,8 @@ def center_text(text: str, width: int) -> str:
 
 def box_row(text: str, width: int) -> str:
     """Render one framed row using the current console glyph set."""
-    left = "|"
-    right = "|"
+    left = sym("frame_v")
+    right = sym("frame_v")
     inner_width = max(10, width - 4)
     payload = fit_text(text, inner_width).ljust(inner_width)
     return f"{left} {payload} {right}"
@@ -325,35 +627,51 @@ def box_row(text: str, width: int) -> str:
 def box_center_row(text: str, width: int) -> str:
     """Render one centered framed row."""
     inner_width = max(10, width - 4)
-    return f"| {center_text(text, inner_width)} |"
+    return f"{sym('frame_v')} {center_text(text, inner_width)} {sym('frame_v')}"
 
 
-def print_box_row(text: str, width: int, text_color: str = "gray", bold: bool = False) -> None:
+def print_box_row(
+    text: str,
+    width: int,
+    text_color: str = "gray",
+    bold: bool = False,
+    frame_color: str = "steel",
+) -> None:
     """Print a framed row while keeping the frame color stable."""
     inner_width = max(10, width - 4)
     payload = fit_text(text, inner_width).ljust(inner_width)
     print(
-        colorize("| ", "gray")
+        colorize(f"{sym('frame_v')} ", frame_color)
         + colorize(payload, text_color, bold=bold)
-        + colorize(" |", "gray")
+        + colorize(f" {sym('frame_v')}", frame_color)
     )
 
 
-def print_box_center_row(text: str, width: int, text_color: str = "gray", bold: bool = False) -> None:
-    """Print a centered framed row while keeping the frame color stable."""
+def print_box_center_row(
+    text: str,
+    width: int,
+    text_color: str = "gray",
+    bold: bool = False,
+    frame_color: str = "steel",
+    painter=None,
+) -> None:
+    """Print a centered framed row, optionally delegating the paint to a custom callable."""
     inner_width = max(10, width - 4)
     payload = center_text(text, inner_width)
+    body = painter(payload) if painter else colorize(payload, text_color, bold=bold)
     print(
-        colorize("| ", "gray")
-        + colorize(payload, text_color, bold=bold)
-        + colorize(" |", "gray")
+        colorize(f"{sym('frame_v')} ", frame_color)
+        + body
+        + colorize(f" {sym('frame_v')}", frame_color)
     )
 
 
 def box_border(width: int, top: bool) -> str:
     """Render the top or bottom border for a framed panel."""
-    horizontal = make_rule(width - 2, "-")
-    return f"+{horizontal}+"
+    horizontal = sym("frame_h") * max(10, width - 2)
+    if top:
+        return f"{sym('frame_tl')}{horizontal}{sym('frame_tr')}"
+    return f"{sym('frame_bl')}{horizontal}{sym('frame_br')}"
 
 
 def resolve_section_theme(title: str) -> tuple[str, str, str]:
@@ -362,9 +680,10 @@ def resolve_section_theme(title: str) -> tuple[str, str, str]:
     return SECTION_THEMES.get(normalized, ("PANEL", safe_text(title).upper(), "bright_cyan"))
 
 
-def build_status_chip(text: str, width: int = 9) -> str:
+def build_status_chip(text: str, width: int = 6) -> str:
     """Render a fixed-width status chip for aligned console rows."""
-    return f"[{safe_text(text)[:width].ljust(width)}]"
+    payload = safe_text(text)[:width].ljust(width)
+    return f"{sym('chip_l')} {payload} {sym('chip_r')}"
 
 
 def resolve_flow_color(label: str) -> str:
@@ -372,100 +691,168 @@ def resolve_flow_color(label: str) -> str:
     normalized = safe_text(label).strip().lower()
     color_map = {
         "discovery": "bright_cyan",
-        "detail": "bright_cyan",
-        "render final": "bright_cyan",
+        "detail": "violet",
+        "render final": "bright_magenta",
         "pipeline": "bright_cyan",
-        "resumen final": "bright_cyan",
+        "resumen final": "bright_magenta",
     }
     return color_map.get(normalized, "bright_cyan")
 
 
 def print_banner(title: str, subtitle: str = "") -> None:
     """Render the top-level banner shown at the beginning of execution."""
+    close_rail()
     width = console_width()
+    separator = sym("sep")
     brand = (
-        colorize("  []  ", "bright_magenta", bold=True)
-        + colorize("M E R C U R Y", "bright_cyan", bold=True)
-        + colorize("  ///  IDENTITY RISK SEQUENCE", "bright_magenta", bold=True)
-        + colorize("  //  MSSP CYBER OPS", "gray")
+        "  "
+        + colorize_gradient(sym("ramp"), "steel", GRADIENT_START, bold=True)
+        + colorize(" M E R C U R Y ", "bright_cyan", bold=True)
+        + colorize_gradient(sym("ramp_rev"), GRADIENT_START, "steel", bold=True)
+        + colorize(f"  {separator}  IDENTITY RISK SEQUENCE", "bright_magenta", bold=True)
+        + colorize(f"  {separator}  MSSP CYBER OPS", "steel")
     )
     print(brand)
-    print(colorize(box_border(width, top=True), "gray"))
+    print(colorize(box_border(width, top=True), "steel"))
+
+    # Gradiente vertical sobre el figlet: cada linea toma un tramo de la rampa
+    # neon. Se prefiere sobre un gradiente horizontal porque los trazos del
+    # figlet son delgados y el cambio de color por caracter se ve ruidoso.
+    start_rgb = palette_rgb(GRADIENT_START)
+    end_rgb = palette_rgb(GRADIENT_END)
+    steps = max(1, len(MISSION_BANNER) - 1)
     for index, line in enumerate(MISSION_BANNER):
-        banner_color = "bright_cyan" if index in {0, 4} else "gray"
-        print_box_center_row(line, width, banner_color, bold=index in {0, 4})
+        line_rgb = blend_rgb(start_rgb, end_rgb, index / steps)
+        print_box_center_row(
+            line,
+            width,
+            painter=lambda payload, rgb=line_rgb: colorize_rgb(payload, rgb, bold=True),
+        )
     print_box_center_row(
-        "IDENTITY PROTECTION TELEMETRY  //  RISK ATTENTION PIPELINE",
+        f"IDENTITY PROTECTION TELEMETRY  {separator}  RISK ATTENTION PIPELINE",
         width,
         "bright_magenta",
         bold=True,
     )
     print_box_center_row(
-        "DISCOVER  >  PARSE  >  CORRELATE  >  PRIORITIZE  >  REPORT",
+        f"DISCOVER {sym('flow')} PARSE {sym('flow')} CORRELATE "
+        f"{sym('flow')} PRIORITIZE {sym('flow')} REPORT",
         width,
         "bright_cyan",
         bold=True,
     )
+    print(colorize(box_row(sym("frame_h") * (width - 4), width), "steel"))
 
-    session_payload = f" SESSION > {fit_text(title, 48)}  |  RUNTIME > {format_runtime()} "
-    trace_payload = f" TARGET > {fit_text(subtitle or 'not-set', 48)}  |  TRACE > {build_trace_code(title)} "
-    print_box_row(session_payload, width, "white", bold=True)
-    print_box_row(trace_payload, width, "gray")
-    print_box_row(" AUTHOR > Bryan Varela Vargas  |  AKA > W4rded ", width, "gray")
-    print(colorize(box_border(width, top=False), "gray"))
+    arrow = sym("flow")
+    print_box_row(
+        f" SESSION {arrow} {fit_text(title, 46)}   RUNTIME {arrow} {format_runtime()} ",
+        width,
+        "white",
+        bold=True,
+    )
+    print_box_row(
+        f" TARGET  {arrow} {fit_text(subtitle or 'not-set', 46)}   "
+        f"TRACE   {arrow} {build_trace_code(title)} ",
+        width,
+        "gray",
+    )
+    print_box_row(
+        f" AUTHOR  {arrow} Bryan Varela Vargas   AKA {arrow} W4rded ",
+        width,
+        "steel",
+    )
+    print(colorize(box_border(width, top=False), "steel"))
 
 
 def print_section(title: str, subtitle: str = "") -> None:
-    """Render a section title with a short colored separator."""
+    """Render a section header that opens a vertical rail for its rows."""
+    close_rail()
     print()
     width = console_width()
     phase_label, display_title, color = resolve_section_theme(title)
-    badge = colorize(make_panel_prefix(phase_label), "bright_magenta", bold=True)
-    display = colorize(f" {display_title}", color, bold=True)
-    trace = colorize(f" [{build_trace_code(display_title)}]", "gray")
-    used_width = len(phase_label) + len(display_title) + 18
-    rule_width = max(8, width - used_width)
-    print(f"{badge}{display} {colorize(make_rule(rule_width, '-'), 'gray')}{trace}")
+    trace = build_trace_code(display_title)
+
+    head_plain = (
+        f"{sym('rail_open')}{sym('rail_h')}{sym('section_mark')} "
+        f"{phase_label} {sym('flow')} {display_title} "
+    )
+    tail_plain = f" {sym('trace_l')}{trace}{sym('trace_r')}"
+    rule_width = max(4, width - len(head_plain) - len(tail_plain))
+
+    head = (
+        colorize(f"{sym('rail_open')}{sym('rail_h')}", "steel")
+        + colorize(sym("section_mark"), "bright_magenta", bold=True)
+        + colorize(f" {phase_label} ", "bright_magenta", bold=True)
+        + colorize(sym("flow"), "violet", bold=True)
+        + colorize(f" {display_title} ", color, bold=True)
+    )
+    print(
+        head
+        + colorize_gradient(sym("rail_h") * rule_width, "steel", color)
+        + colorize(tail_plain, "gray")
+    )
+
+    open_rail(color)
     if subtitle:
-        print(colorize(f"    {fit_text(subtitle, width - 5)}", "gray"))
+        print(
+            rail_prefix()
+            + colorize(f"{sym('bullet')} {fit_text(subtitle, width - 6)}", "gray")
+        )
 
 
 def print_status(label: str, message: str, tone: str = "info") -> None:
     """Render a one-line status message using a severity color and marker."""
-    tone_color = {
-        "info": "bright_cyan",
-        "success": "bright_green",
-        "warning": "bright_yellow",
-        "error": "bright_red",
-    }.get(tone, "bright_cyan")
-
-    marker = {
-        "info": ">>",
-        "success": "++",
-        "warning": "!!",
-        "error": "XX",
-    }.get(tone, ">>")
-
+    tone_color = TONE_COLORS.get(tone, "bright_cyan")
+    marker = sym(f"tone_{tone}") or sym("tone_info")
     tone_label = TONE_LABELS.get(tone, "SIGNAL")
+
     chip = colorize(build_status_chip(tone_label), tone_color, bold=True)
     label_block = colorize(
         fit_text(label, STATUS_LABEL_WIDTH).ljust(STATUS_LABEL_WIDTH),
         "gray",
-        bold=False,
     )
-    print(f"{colorize(marker, 'gray')} {chip} {label_block} {message}")
+    print(
+        rail_prefix()
+        + colorize(marker, tone_color, bold=True)
+        + f" {chip} {label_block} "
+        + colorize(sym("field"), "steel")
+        + f" {message}"
+    )
+
+
+def meter_parts(current: int, total: int, width: int) -> tuple[str, str, str, float]:
+    """Split a progress ratio into full blocks, a partial block and the empty tail."""
+    if total <= 0:
+        total = 1
+
+    ratio = max(0.0, min(1.0, current / total))
+    exact = ratio * width
+    full_count = min(width, int(exact))
+    partials = sym("meter_partials")
+
+    partial = ""
+    if full_count < width and len(partials) > 1:
+        step = int((exact - full_count) * (len(partials) - 1))
+        if step > 0:
+            partial = partials[step]
+
+    # Una pagina con datos nunca debe verse como una barra completamente vacia.
+    if current > 0 and full_count == 0 and not partial:
+        partial = partials[1] if len(partials) > 1 else sym("meter_full")
+
+    empty_count = max(0, width - full_count - (1 if partial else 0))
+    return (
+        sym("meter_full") * full_count,
+        partial,
+        sym("meter_empty") * empty_count,
+        ratio,
+    )
 
 
 def build_meter(current: int, total: int, width: int = 18) -> str:
     """Build a compact progress bar for paginated fetch operations."""
-    if total <= 0:
-        total = 1
-    ratio = current / total
-    filled = round(ratio * width)
-    if current > 0:
-        filled = max(2, filled)
-    filled = max(0, min(width, filled))
-    return "#" * filled + "." * (width - filled)
+    filled, partial, empty, _ = meter_parts(current, total, width)
+    return f"{filled}{partial}{empty}"
 
 
 def print_progress(
@@ -477,26 +864,35 @@ def print_progress(
 ) -> None:
     """Render progress feedback for paginated CrowdStrike GraphQL phases."""
     flow_color = resolve_flow_color(label)
-    meter = build_meter(nodes_in_page, page_size, PROGRESS_METER_WIDTH)
-    filled_width = len(meter.rstrip("."))
-    filled = meter[:filled_width]
-    empty = meter[filled_width:]
-    branch = colorize(">>", "gray")
+    filled, partial, empty, ratio = meter_parts(
+        nodes_in_page,
+        page_size,
+        PROGRESS_METER_WIDTH,
+    )
+
+    meter_text = (
+        colorize(sym("meter_l"), "steel")
+        + colorize_gradient(filled, GRADIENT_START, flow_color, bold=True)
+        + colorize(partial, flow_color, bold=True)
+        + colorize(empty, "steel")
+        + colorize(sym("meter_r"), "steel")
+    )
     label_block = colorize(
         fit_text(label.upper(), PROGRESS_LABEL_WIDTH).ljust(PROGRESS_LABEL_WIDTH),
         flow_color,
         bold=True,
     )
-    page_text = colorize(f"page={page_number:02d}", "bright_blue", bold=True)
-    nodes_text = colorize(f"signal={nodes_in_page}", "bright_green", bold=True)
-    total_text = colorize(f"aggregate={total_nodes}", "gray")
-    meter_text = (
-        "["
-        + colorize(filled, flow_color, bold=True)
-        + colorize(empty, "gray")
-        + "]"
+    percent_text = colorize(f"{round(ratio * 100):3d}%", "white", bold=True)
+    page_text = colorize(f"{sym('lbl_page')}{page_number:02d}", "bright_blue", bold=True)
+    nodes_text = colorize(f"{sym('lbl_delta')}{nodes_in_page}", "bright_green", bold=True)
+    total_text = colorize(f"{sym('lbl_sigma')}{total_nodes}", "gray")
+
+    print(
+        rail_prefix()
+        + colorize(sym("flow"), flow_color, bold=True)
+        + f" {label_block} {meter_text} {percent_text}  "
+        + f"{page_text} {nodes_text} {total_text}"
     )
-    print(f"{branch} {label_block} {meter_text} {page_text} {nodes_text} {total_text}")
 
 
 def print_metric_list(title: str, items: list[tuple[str, str]], tone: str = "success") -> None:
@@ -506,12 +902,21 @@ def print_metric_list(title: str, items: list[tuple[str, str]], tone: str = "suc
     for label, value in items:
         padded = f"{label}:".ljust(max_label + 1)
         print_status(padded, value, tone)
+
     if title.strip().lower() == "resumen final":
+        close_rail()
         width = console_width()
+        separator = sym("sep")
         footer = (
-            f"SEQUENCE COMPLETE  //  runtime={format_runtime()}  //  "
-            f"trace={build_trace_code(title)}  //  report-ready"
+            f"SEQUENCE COMPLETE  {separator}  runtime={format_runtime()}  "
+            f"{separator}  trace={build_trace_code(title)}  {separator}  report-ready"
         )
         print(colorize(box_border(width, top=True), "bright_magenta", bold=True))
-        print(colorize(box_center_row(footer, width), "bright_green", bold=True))
+        print_box_center_row(
+            footer,
+            width,
+            "bright_green",
+            bold=True,
+            frame_color="bright_magenta",
+        )
         print(colorize(box_border(width, top=False), "bright_magenta", bold=True))
