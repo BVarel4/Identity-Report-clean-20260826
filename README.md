@@ -30,6 +30,7 @@ El proyecto está diseñado para equipos SOC, MSSP y analistas de identidad que 
 - [Hojas del Excel](#hojas-del-excel)
 - [Validación posterior a la ejecución](#validación-posterior-a-la-ejecución)
 - [Troubleshooting](#troubleshooting)
+- [Material para explicar hallazgos a clientes](#material-para-explicar-hallazgos-a-clientes)
 - [Documentación adicional](#documentación-adicional)
 - [Limitaciones conocidas](#limitaciones-conocidas)
 - [Consideraciones de seguridad](#consideraciones-de-seguridad)
@@ -235,8 +236,38 @@ Estas variables no afectan el contenido del reporte, solo cómo se dibuja la sal
 
 | Variable | Efecto |
 | --- | --- |
+| `FALCON_CONSOLE_THEME` | Selecciona la paleta de consola: `breach` (predeterminada), `matrix` o `synthwave`. Un valor no reconocido cae silenciosamente a la predeterminada. |
 | `FALCON_CONSOLE_ASCII` | Con cualquier valor distinto de vacío, `0`, `false` o `no`, fuerza el juego de glifos ASCII en lugar del Unicode. Útil en terminales antiguas o cuando la fuente no tiene box-drawing. |
 | `NO_COLOR` | Convención estándar. Si está definida, desactiva todo el color ANSI. |
+
+#### Temas disponibles
+
+| Tema | Identidad |
+| --- | --- |
+| `breach` | Verde ácido de fósforo con alarmas en rojo sangre y ámbar tóxico. Alto contraste, lectura de intrusión en curso. Es la predeterminada. |
+| `matrix` | Fósforo verde monocromático, sin rojos saturados. Estética de terminal antigua. |
+| `synthwave` | Cian y magenta neón. La paleta original del proyecto. |
+
+Los colores se declaran por **rol** y no por nombre de color, de modo que cada tema define qué tono cumple cada función:
+
+| Rol | Función |
+| --- | --- |
+| `accent` | Estructura principal, medidores y fases activas. |
+| `accent_alt` | Acento secundario y cierre de los degradados. |
+| `brand` | Marca, insignia de fase y alarma visual. |
+| `frame` | Marcos, rieles y separadores. |
+| `muted` | Etiquetas y texto de apoyo. |
+| `emphasis` | Valores destacados. |
+| `ok`, `warn`, `fail` | Semáforo de estado. |
+| `data` | Contadores y métricas. |
+
+Para agregar un tema propio, añade una entrada a `THEMES` en `utils.py` definiendo esos roles. No hace falta tocar ninguna llamada de render.
+
+Ejemplo para probar un tema sin dejarlo fijo:
+
+```bash
+FALCON_CONSOLE_THEME=matrix python main.py
+```
 
 El proyecto detecta automáticamente las capacidades de la terminal, así que normalmente no necesitas definir ninguna de las dos:
 
@@ -532,6 +563,7 @@ Identity-Report/
 |-- README.md
 |-- docs/
 |   |-- README.md
+|   |-- guia-para-clientes.md
 |   |-- l1-knowledge-base.md
 |   |-- identity-references.md
 |   |-- mssp-operations.md
@@ -766,21 +798,36 @@ El workbook final está optimizado para operación MSSP y revisión técnica con
 
 Dependiendo de la corrida y de los datos encontrados, puede incluir:
 
-| Hoja | Descripción |
-| --- | --- |
-| `Resumen Ejecutivo` | KPIs, focos principales, acciones sugeridas y lectura rápida. |
-| `Plan de Atencion` | Vista principal para analistas con prioridad, accionabilidad, evidencia y enlace Falcon. |
-| `Riesgos Prioritarios` | Riesgos agregados por volumen, dominio de atención, criticidad y concentración. |
-| `Entidades Criticas` | Entidades con múltiples riesgos correlacionados. |
-| `Rutas de Ataque` | Rutas observadas cuando CrowdStrike devuelve datos suficientes. |
-| `Resumen por Riesgo` | Inventario agregado por `risk_type`, título, dominio, cantidad y porcentaje. |
-| `Detalle Operativo` | Detalle técnico para revisión y remediación. |
+Las hojas están ordenadas de general a específico, que es el recorrido esperado en una conversación con cliente:
+
+| # | Hoja | Descripción |
+| --- | --- | --- |
+| 1 | `Resumen Ejecutivo` | KPIs de alcance, gravedad y esfuerzo, focos principales, acciones sugeridas y lectura rápida. |
+| 2 | `Riesgos Prioritarios` | Riesgos agregados por volumen, dominio de atención, criticidad y concentración. Incluye el `risk_type` de la API para trazabilidad contra Falcon. |
+| 3 | `Plan de Atencion` | Lista de trabajo por hallazgo, con prioridad, accionabilidad, estado sugerido, evidencia y enlace Falcon. |
+| 4 | `Entidades Correlacionadas` | Entidades que acumulan dos o más tipos de riesgo distintos, con su interpretación de correlación. |
+| 5 | `Rutas de Ataque` | Rutas observadas cuando CrowdStrike devuelve datos suficientes. Solo aparece si hay rutas. |
+| 6 | `Detalle Operativo` | Apéndice técnico: mismo universo de hallazgos que `Plan de Atencion` más severidad, dominio, contexto y observación técnica. |
 
 Notas importantes:
 
 - El Excel final no muestra hojas de auditoría interna ni columnas raw de parser.
 - Las hojas de auditoría se conservan como CSV/JSON solo cuando `FALCON_ARTIFACT_MODE` lo permite.
 - La hoja oculta `_chart_data` puede existir como soporte interno para gráficos y no debe usarse como vista de análisis.
+
+### Sobre la relación entre `Plan de Atencion` y `Detalle Operativo`
+
+Ambas hojas cubren el mismo universo de hallazgos, con las mismas filas. La diferencia es la audiencia, no el dato:
+
+- `Plan de Atencion` es la vista accionable: 11 columnas orientadas a qué hacer y en qué orden.
+- `Detalle Operativo` es el respaldo técnico: agrega `Severidad de entidad`, `Dominio de atencion`, `Contexto del hallazgo` y `Observacion tecnica`.
+
+La columna `Estado sugerido` de `Plan de Atencion` es derivada, no un dato nuevo: se calcula a partir de `Prioridad de revision` y `Nivel de accionabilidad`, ambas presentes también en `Detalle Operativo`.
+
+### Cambios respecto a versiones anteriores del workbook
+
+- Se retiró la hoja `Resumen por Riesgo`. Era un subconjunto de `Riesgos Prioritarios`: mismas 26 filas y mismas columnas de volumen, sin las dos columnas interpretativas. Su única columna propia, `risk_type`, se movió a `Riesgos Prioritarios`.
+- `Entidades Criticas` se renombró a `Entidades Correlacionadas`. El nombre anterior sugería severidad crítica cuando el criterio real es la correlación de dos o más tipos de riesgo en una misma entidad, lo que generaba confusión en tenants sin entidades `HIGH` o `CRITICAL`.
 
 ---
 
@@ -797,12 +844,12 @@ Después de correr el pipeline, valida lo siguiente:
 7. Que los enlaces Falcon del Excel apunten a la región correcta.
 8. Que las hojas principales tengan datos coherentes antes de compartir el reporte.
 
-Orden sugerido de revisión:
+Orden sugerido de revisión, que coincide con el orden de las hojas:
 
 1. `Resumen Ejecutivo`
-2. `Plan de Atencion`
-3. `Riesgos Prioritarios`
-4. `Entidades Criticas`
+2. `Riesgos Prioritarios`
+3. `Plan de Atencion`
+4. `Entidades Correlacionadas`
 5. `Rutas de Ataque`, si existe
 6. `Detalle Operativo`
 
@@ -1089,18 +1136,48 @@ Acción recomendada:
 
 ---
 
+## Material para explicar hallazgos a clientes
+
+Un reporte de identidad falla como entregable si el cliente no entiende por qué un hallazgo importa. La pregunta que más se repite no es *qué encontraron*, sino *por qué esto es un problema para nosotros*.
+
+Para eso existe la [**Guía para clientes**](docs/guia-para-clientes.md): material didáctico, en lenguaje no técnico, pensado para **enviarse junto con el Excel**. No contiene información del tenant, credenciales ni datos de cliente, así que es el mismo archivo para todos.
+
+Qué explica:
+
+| Tema | Lo que resuelve |
+| --- | --- |
+| **Rutas de ataque** | El concepto más difícil de transmitir. Explica que una ruta no es una vulnerabilidad sino una cadena de permisos legítimos, con un ejemplo de tres pasos y un diagrama. Incluye el argumento clave: basta cortar un eslabón para eliminar la ruta completa. |
+| **Administrador local duplicado** | Por qué tener la misma credencial de administrador local en todos los equipos convierte un compromiso en todos los compromisos. Explica *pass-the-hash* sin jerga y por qué una contraseña larga no resuelve nada si se repite. Cierra con Windows LAPS como remediación. |
+| **Contraseñas** | Por qué la política no es burocracia, y la precisión de que el NIST ya no recomienda rotación periódica forzada para usuarios finales, distinguiendo los casos donde la rotación sí importa. |
+| **Cuentas obsoletas e inactivas** | Por qué una cuenta que nadie usa es peligrosa justamente porque nadie la mira, y la advertencia sobre cuentas de servicio antes de deshabilitar. |
+| **Privilegios en el lugar equivocado** | Que una credencial queda expuesta al nivel de seguridad del equipo donde se usa, no al nivel de importancia de la cuenta. |
+| **Cuentas compartidas** | El riesgo real es la pérdida de trazabilidad, y que casi nunca se rotan cuando alguien sale de la empresa. |
+| **Hallazgos de bajo volumen y alto impacto** | Por qué tres hallazgos de AD CS o Kerberos pueden importar más que novecientos de contraseñas. |
+| **Preguntas frecuentes** | Las objeciones habituales: *¿nos hackearon?*, *¿por qué tantos hallazgos?*, *¿si la severidad es media podemos esperar?*, *ya tenemos MFA y EDR, ¿por qué importa?* |
+| **Glosario** | Definiciones en lenguaje llano de AD, Kerberos, LDAP, SPN, hash, LAPS, movimiento lateral y demás. |
+
+Los nombres de hallazgo citados en la guía se corresponden exactamente con los del catálogo (`risk_catalog.py`), de modo que el cliente puede buscar en la guía el mismo texto que ve en el Excel.
+
+---
+
 ## Documentación adicional
 
 La documentación extendida del proyecto se encuentra en la carpeta [`docs/`](docs/).
 
 Material recomendado:
 
+- [Guía para clientes](docs/guia-para-clientes.md) — entregable didáctico, en lenguaje no técnico
 - [Base de conocimiento para revisión L1](docs/l1-knowledge-base.md)
 - [Referencias técnicas de identidad](docs/identity-references.md)
 - [Operación en entorno MSSP](docs/mssp-operations.md)
 - [Dominios de atención y criterios de interpretación](docs/risk-domains.md)
 
 Esta documentación está separada del README principal para que quienes solo necesitan ejecutar el proyecto encuentren rápidamente instalación, configuración y uso, mientras que analistas L1, L2 o responsables de identidad puedan consultar material operativo y técnico más profundo.
+
+Diferencia importante entre dos documentos que se parecen:
+
+- `identity-references.md` está escrito **para el analista**: organizado por dominio técnico, con MITRE, NIST y qué debe entender un L1 antes de escalar.
+- `guia-para-clientes.md` está escrito **para el cliente**: organizado por concepto, sin jerga, explicando el porqué antes del qué.
 
 ---
 

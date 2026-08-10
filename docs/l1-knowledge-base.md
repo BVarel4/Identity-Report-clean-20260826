@@ -97,9 +97,9 @@ Usa esta hoja para identificar si el problema es:
 
 No cierres hallazgos solo por volumen. Un riesgo de bajo volumen puede tener alta criticidad si afecta cuentas privilegiadas.
 
-### 6. Revisar Entidades Críticas
+### 6. Revisar Entidades Correlacionadas
 
-Esta hoja ayuda a identificar cuentas o endpoints con múltiples riesgos correlacionados.
+Esta hoja ayuda a identificar cuentas o endpoints con múltiples riesgos correlacionados. En versiones anteriores del workbook se llamaba `Entidades Criticas`; el criterio no cambió, solo el nombre, porque no se refiere a severidad crítica sino a la acumulación de dos o más tipos de riesgo distintos en una misma entidad.
 
 Escala si una entidad:
 
