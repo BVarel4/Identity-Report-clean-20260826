@@ -32,26 +32,96 @@ ANSI_CODES = {
     "white": "\033[97m",
 }
 
-# Paleta neon del proyecto. Cada entrada declara el color RGB de referencia y su
-# equivalente en la paleta ANSI clasica de 16 colores. El tono real que se emite
-# depende de la profundidad de color detectada en la terminal.
-NEON_PALETTE = {
-    "blue": ((37, 99, 235), "34"),
-    "bright_blue": ((77, 159, 255), "94"),
-    "cyan": ((0, 184, 196), "36"),
-    "bright_cyan": ((0, 240, 255), "96"),
-    "green": ((34, 197, 94), "32"),
-    "bright_green": ((57, 255, 20), "92"),
-    "red": ((224, 27, 27), "31"),
-    "bright_red": ((255, 59, 59), "91"),
-    "yellow": ((209, 154, 0), "33"),
-    "bright_yellow": ((255, 179, 0), "93"),
-    "magenta": ((194, 30, 115), "35"),
-    "bright_magenta": ((255, 46, 151), "95"),
-    "violet": ((168, 85, 247), "95"),
-    "white": ((229, 231, 235), "97"),
-    "gray": ((107, 114, 128), "90"),
-    "steel": ((75, 85, 99), "90"),
+# Temas de consola. Los colores se declaran por rol, no por nombre de color, para
+# que cambiar la identidad visual sea cambiar un tema y no perseguir cada llamada.
+# Cada rol declara su RGB de referencia y su equivalente en la paleta ANSI clasica
+# de 16 colores. El tono real que se emite depende de la profundidad detectada.
+#
+# Roles:
+#   accent      estructura principal, medidores, fases activas
+#   accent_alt  acento secundario y cierre de los degradados
+#   brand       marca, insignia de fase y alarma visual
+#   frame       marcos, rieles y separadores
+#   muted       etiquetas y texto de apoyo
+#   emphasis    valores destacados
+#   ok/warn/fail semaforo de estado
+#   data        contadores y metricas
+THEMES = {
+    # Verde acido de fosforo con alarmas en rojo sangre. Alto contraste, lectura
+    # de intrusion en curso.
+    "breach": {
+        "roles": {
+            "accent": ((0, 255, 65), "92"),
+            "accent_alt": ((180, 255, 0), "93"),
+            "brand": ((255, 0, 51), "91"),
+            "frame": ((27, 77, 34), "32"),
+            "muted": ((90, 110, 92), "90"),
+            "emphasis": ((232, 245, 233), "97"),
+            "ok": ((0, 255, 65), "92"),
+            "warn": ((255, 179, 0), "93"),
+            "fail": ((255, 0, 51), "91"),
+            "data": ((0, 255, 200), "96"),
+        },
+        "gradient": ("accent", "accent_alt"),
+        "gradient_brand": ("accent", "brand"),
+    },
+    # Fosforo verde monocromatico, sin rojos. Terminal antigua.
+    "matrix": {
+        "roles": {
+            "accent": ((0, 255, 70), "92"),
+            "accent_alt": ((0, 160, 44), "32"),
+            "brand": ((198, 255, 205), "97"),
+            "frame": ((20, 61, 26), "32"),
+            "muted": ((74, 122, 80), "90"),
+            "emphasis": ((214, 255, 219), "97"),
+            "ok": ((0, 255, 70), "92"),
+            "warn": ((214, 255, 100), "93"),
+            "fail": ((255, 120, 120), "91"),
+            "data": ((120, 255, 150), "92"),
+        },
+        "gradient": ("accent", "accent_alt"),
+        "gradient_brand": ("accent", "emphasis"),
+    },
+    # Paleta neon cian y magenta original del proyecto.
+    "synthwave": {
+        "roles": {
+            "accent": ((0, 240, 255), "96"),
+            "accent_alt": ((168, 85, 247), "95"),
+            "brand": ((255, 46, 151), "95"),
+            "frame": ((75, 85, 99), "90"),
+            "muted": ((107, 114, 128), "90"),
+            "emphasis": ((229, 231, 235), "97"),
+            "ok": ((57, 255, 20), "92"),
+            "warn": ((255, 179, 0), "93"),
+            "fail": ((255, 59, 59), "91"),
+            "data": ((77, 159, 255), "94"),
+        },
+        "gradient": ("accent", "brand"),
+        "gradient_brand": ("accent", "brand"),
+    },
+}
+
+DEFAULT_THEME = "breach"
+
+# Nombres de color heredados de la paleta anterior. Se conservan como alias para
+# que cualquier llamada que no se haya migrado a roles siga resolviendo bien.
+ROLE_ALIASES = {
+    "bright_cyan": "accent",
+    "cyan": "accent",
+    "violet": "accent_alt",
+    "bright_magenta": "brand",
+    "magenta": "brand",
+    "steel": "frame",
+    "gray": "muted",
+    "white": "emphasis",
+    "bright_green": "ok",
+    "green": "ok",
+    "bright_yellow": "warn",
+    "yellow": "warn",
+    "bright_red": "fail",
+    "red": "fail",
+    "bright_blue": "data",
+    "blue": "data",
 }
 
 # Juegos de glifos. El set unicode usa exclusivamente Box Drawing (U+2500-257F)
@@ -141,30 +211,30 @@ TONE_LABELS = {
 }
 
 TONE_COLORS = {
-    "info": "bright_cyan",
-    "success": "bright_green",
-    "warning": "bright_yellow",
-    "error": "bright_red",
+    "info": "accent",
+    "success": "ok",
+    "warning": "warn",
+    "error": "fail",
 }
 
 SECTION_THEMES = {
-    "pipeline": ("PHASE 0/5", "PRE-FLIGHT", "bright_cyan"),
-    "fase discovery": ("PHASE 1/5", "DISCOVERY MATRIX", "bright_cyan"),
-    "fase detail": ("PHASE 2/5", "DETAIL EXTRACTION", "violet"),
-    "render final": ("PHASE 3/5", "REPORT SYNTHESIS", "bright_magenta"),
-    "auditoria del parseo": ("PHASE 4/5", "AUDIT TRACE", "bright_yellow"),
-    "top riesgos": ("PANEL", "TOP RISK SIGNALS", "bright_cyan"),
-    "archivos generados": ("PANEL", "ARTIFACT MANIFEST", "bright_green"),
-    "advertencias": ("PANEL", "WARNING BUS", "bright_yellow"),
-    "resumen final": ("PHASE 5/5", "INTEGRITY CHECK", "bright_magenta"),
+    "pipeline": ("PHASE 0/5", "PRE-FLIGHT", "accent"),
+    "fase discovery": ("PHASE 1/5", "DISCOVERY MATRIX", "accent"),
+    "fase detail": ("PHASE 2/5", "DETAIL EXTRACTION", "accent_alt"),
+    "render final": ("PHASE 3/5", "REPORT SYNTHESIS", "brand"),
+    "auditoria del parseo": ("PHASE 4/5", "AUDIT TRACE", "warn"),
+    "top riesgos": ("PANEL", "TOP RISK SIGNALS", "accent"),
+    "archivos generados": ("PANEL", "ARTIFACT MANIFEST", "ok"),
+    "advertencias": ("PANEL", "WARNING BUS", "warn"),
+    "resumen final": ("PHASE 5/5", "INTEGRITY CHECK", "brand"),
 }
 
 SESSION_BOOT_TIME = datetime.now()
 STATUS_LABEL_WIDTH = 24
 PROGRESS_LABEL_WIDTH = 14
 PROGRESS_METER_WIDTH = 22
-GRADIENT_START = "bright_cyan"
-GRADIENT_END = "bright_magenta"
+GRADIENT_START = "accent"
+GRADIENT_END = "accent_alt"
 MISSION_BANNER = [
     "       ___ ____  _____ _   _ _____ ___ _______   __   ____  ___ ____  _  __",
     "      |_ _|  _ \\| ____| \\ | |_   _|_ _|_   _\\ \\ / /  |  _ \\|_ _/ ___|| |/ /",
@@ -409,13 +479,39 @@ def rgb_to_256(rgb: tuple[int, int, int]) -> int:
     )
 
 
+def active_theme() -> str:
+    """Return the console theme requested by the operator, or the project default."""
+    requested = os.getenv("FALCON_CONSOLE_THEME", "").strip().lower()
+    return requested if requested in THEMES else DEFAULT_THEME
+
+
+def theme_roles() -> dict:
+    """Return the role table of the active theme."""
+    return THEMES[active_theme()]["roles"]
+
+
+def resolve_role(color: str) -> str:
+    """Translate a legacy color name into its theme role, leaving roles untouched."""
+    return ROLE_ALIASES.get(color, color)
+
+
+def theme_gradient() -> tuple[str, str]:
+    """Return the role pair used for structural gradients in the active theme."""
+    return THEMES[active_theme()]["gradient"]
+
+
+def theme_brand_gradient() -> tuple[str, str]:
+    """Return the role pair used for brand and banner gradients in the active theme."""
+    return THEMES[active_theme()]["gradient_brand"]
+
+
 def fg_code(color: str) -> str:
     """Build the ANSI foreground escape for a palette color at the detected depth."""
     depth = color_depth()
     if depth == 0:
         return ""
 
-    entry = NEON_PALETTE.get(color)
+    entry = theme_roles().get(resolve_role(color))
     if entry is None:
         return ANSI_CODES.get(color, "")
 
@@ -443,10 +539,11 @@ def rgb_escape(rgb: tuple[int, int, int]) -> str:
 
 
 def palette_rgb(color: str) -> tuple[int, int, int]:
-    """Return the reference RGB triplet declared for a palette color."""
-    entry = NEON_PALETTE.get(color)
+    """Return the reference RGB triplet declared for a palette color or role."""
+    roles = theme_roles()
+    entry = roles.get(resolve_role(color))
     if entry is None:
-        return NEON_PALETTE[GRADIENT_START][0]
+        return roles[GRADIENT_START][0]
     return entry[0]
 
 
@@ -495,13 +592,17 @@ def blend_rgb(
 
 def colorize_gradient(
     text: str,
-    start: str = GRADIENT_START,
-    end: str = GRADIENT_END,
+    start: str | None = None,
+    end: str | None = None,
     bold: bool = False,
 ) -> str:
-    """Paint text with a per-character neon gradient between two palette colors."""
+    """Paint text with a per-character gradient, defaulting to the theme's own ramp."""
     if not supports_color() or not text:
         return text
+
+    default_start, default_end = theme_gradient()
+    start = start or default_start
+    end = end or default_end
 
     if color_depth() <= 16:
         return colorize(text, start, bold=bold)
@@ -554,7 +655,7 @@ def rail_prefix() -> str:
     """Return the vertical rail prefix while a section is open."""
     if not _RAIL_IS_OPEN:
         return ""
-    return colorize(f"{sym('rail')} ", "steel")
+    return colorize(f"{sym('rail')} ", "frame")
 
 
 def open_rail(color: str = GRADIENT_START) -> None:
@@ -572,8 +673,8 @@ def close_rail() -> None:
 
     _RAIL_IS_OPEN = False
     print(
-        colorize(sym("rail_close"), "steel")
-        + colorize_gradient(sym("rail_h") * 6, _RAIL_COLOR, "steel")
+        colorize(sym("rail_close"), "frame")
+        + colorize_gradient(sym("rail_h") * 6, _RAIL_COLOR, "frame")
     )
 
 
@@ -633,9 +734,9 @@ def box_center_row(text: str, width: int) -> str:
 def print_box_row(
     text: str,
     width: int,
-    text_color: str = "gray",
+    text_color: str = "muted",
     bold: bool = False,
-    frame_color: str = "steel",
+    frame_color: str = "frame",
 ) -> None:
     """Print a framed row while keeping the frame color stable."""
     inner_width = max(10, width - 4)
@@ -650,9 +751,9 @@ def print_box_row(
 def print_box_center_row(
     text: str,
     width: int,
-    text_color: str = "gray",
+    text_color: str = "muted",
     bold: bool = False,
-    frame_color: str = "steel",
+    frame_color: str = "frame",
     painter=None,
 ) -> None:
     """Print a centered framed row, optionally delegating the paint to a custom callable."""
@@ -677,7 +778,7 @@ def box_border(width: int, top: bool) -> str:
 def resolve_section_theme(title: str) -> tuple[str, str, str]:
     """Map a section title to its visual theme and display label."""
     normalized = safe_text(title).strip().lower()
-    return SECTION_THEMES.get(normalized, ("PANEL", safe_text(title).upper(), "bright_cyan"))
+    return SECTION_THEMES.get(normalized, ("PANEL", safe_text(title).upper(), "accent"))
 
 
 def build_status_chip(text: str, width: int = 6) -> str:
@@ -690,13 +791,13 @@ def resolve_flow_color(label: str) -> str:
     """Return the display color associated with a pipeline flow label."""
     normalized = safe_text(label).strip().lower()
     color_map = {
-        "discovery": "bright_cyan",
-        "detail": "violet",
-        "render final": "bright_magenta",
-        "pipeline": "bright_cyan",
-        "resumen final": "bright_magenta",
+        "discovery": "accent",
+        "detail": "accent_alt",
+        "render final": "brand",
+        "pipeline": "accent",
+        "resumen final": "brand",
     }
-    return color_map.get(normalized, "bright_cyan")
+    return color_map.get(normalized, "accent")
 
 
 def print_banner(title: str, subtitle: str = "") -> None:
@@ -706,20 +807,22 @@ def print_banner(title: str, subtitle: str = "") -> None:
     separator = sym("sep")
     brand = (
         "  "
-        + colorize_gradient(sym("ramp"), "steel", GRADIENT_START, bold=True)
-        + colorize(" M E R C U R Y ", "bright_cyan", bold=True)
-        + colorize_gradient(sym("ramp_rev"), GRADIENT_START, "steel", bold=True)
-        + colorize(f"  {separator}  IDENTITY RISK SEQUENCE", "bright_magenta", bold=True)
-        + colorize(f"  {separator}  MSSP CYBER OPS", "steel")
+        + colorize_gradient(sym("ramp"), "frame", GRADIENT_START, bold=True)
+        + colorize(" M E R C U R Y ", "accent", bold=True)
+        + colorize_gradient(sym("ramp_rev"), GRADIENT_START, "frame", bold=True)
+        + colorize(f"  {separator}  IDENTITY RISK SEQUENCE", "brand", bold=True)
+        + colorize(f"  {separator}  MSSP CYBER OPS", "frame")
     )
     print(brand)
-    print(colorize(box_border(width, top=True), "steel"))
+    print(colorize(box_border(width, top=True), "frame"))
 
-    # Gradiente vertical sobre el figlet: cada linea toma un tramo de la rampa
-    # neon. Se prefiere sobre un gradiente horizontal porque los trazos del
-    # figlet son delgados y el cambio de color por caracter se ve ruidoso.
-    start_rgb = palette_rgb(GRADIENT_START)
-    end_rgb = palette_rgb(GRADIENT_END)
+    # Gradiente vertical sobre el figlet: cada linea toma un tramo de la rampa.
+    # Se prefiere sobre un gradiente horizontal porque los trazos del figlet son
+    # delgados y el cambio de color por caracter se ve ruidoso. Aqui se usa la
+    # rampa de marca, mas dramatica que la estructural.
+    brand_start, brand_end = theme_brand_gradient()
+    start_rgb = palette_rgb(brand_start)
+    end_rgb = palette_rgb(brand_end)
     steps = max(1, len(MISSION_BANNER) - 1)
     for index, line in enumerate(MISSION_BANNER):
         line_rgb = blend_rgb(start_rgb, end_rgb, index / steps)
@@ -731,37 +834,37 @@ def print_banner(title: str, subtitle: str = "") -> None:
     print_box_center_row(
         f"IDENTITY PROTECTION TELEMETRY  {separator}  RISK ATTENTION PIPELINE",
         width,
-        "bright_magenta",
+        "brand",
         bold=True,
     )
     print_box_center_row(
         f"DISCOVER {sym('flow')} PARSE {sym('flow')} CORRELATE "
         f"{sym('flow')} PRIORITIZE {sym('flow')} REPORT",
         width,
-        "bright_cyan",
+        "accent",
         bold=True,
     )
-    print(colorize(box_row(sym("frame_h") * (width - 4), width), "steel"))
+    print(colorize(box_row(sym("frame_h") * (width - 4), width), "frame"))
 
     arrow = sym("flow")
     print_box_row(
         f" SESSION {arrow} {fit_text(title, 46)}   RUNTIME {arrow} {format_runtime()} ",
         width,
-        "white",
+        "emphasis",
         bold=True,
     )
     print_box_row(
         f" TARGET  {arrow} {fit_text(subtitle or 'not-set', 46)}   "
         f"TRACE   {arrow} {build_trace_code(title)} ",
         width,
-        "gray",
+        "muted",
     )
     print_box_row(
         f" AUTHOR  {arrow} Bryan Varela Vargas   AKA {arrow} W4rded ",
         width,
-        "steel",
+        "frame",
     )
-    print(colorize(box_border(width, top=False), "steel"))
+    print(colorize(box_border(width, top=False), "frame"))
 
 
 def print_section(title: str, subtitle: str = "") -> None:
@@ -780,42 +883,42 @@ def print_section(title: str, subtitle: str = "") -> None:
     rule_width = max(4, width - len(head_plain) - len(tail_plain))
 
     head = (
-        colorize(f"{sym('rail_open')}{sym('rail_h')}", "steel")
-        + colorize(sym("section_mark"), "bright_magenta", bold=True)
-        + colorize(f" {phase_label} ", "bright_magenta", bold=True)
-        + colorize(sym("flow"), "violet", bold=True)
+        colorize(f"{sym('rail_open')}{sym('rail_h')}", "frame")
+        + colorize(sym("section_mark"), "brand", bold=True)
+        + colorize(f" {phase_label} ", "brand", bold=True)
+        + colorize(sym("flow"), "accent_alt", bold=True)
         + colorize(f" {display_title} ", color, bold=True)
     )
     print(
         head
-        + colorize_gradient(sym("rail_h") * rule_width, "steel", color)
-        + colorize(tail_plain, "gray")
+        + colorize_gradient(sym("rail_h") * rule_width, "frame", color)
+        + colorize(tail_plain, "muted")
     )
 
     open_rail(color)
     if subtitle:
         print(
             rail_prefix()
-            + colorize(f"{sym('bullet')} {fit_text(subtitle, width - 6)}", "gray")
+            + colorize(f"{sym('bullet')} {fit_text(subtitle, width - 6)}", "muted")
         )
 
 
 def print_status(label: str, message: str, tone: str = "info") -> None:
     """Render a one-line status message using a severity color and marker."""
-    tone_color = TONE_COLORS.get(tone, "bright_cyan")
+    tone_color = TONE_COLORS.get(tone, "accent")
     marker = sym(f"tone_{tone}") or sym("tone_info")
     tone_label = TONE_LABELS.get(tone, "SIGNAL")
 
     chip = colorize(build_status_chip(tone_label), tone_color, bold=True)
     label_block = colorize(
         fit_text(label, STATUS_LABEL_WIDTH).ljust(STATUS_LABEL_WIDTH),
-        "gray",
+        "muted",
     )
     print(
         rail_prefix()
         + colorize(marker, tone_color, bold=True)
         + f" {chip} {label_block} "
-        + colorize(sym("field"), "steel")
+        + colorize(sym("field"), "frame")
         + f" {message}"
     )
 
@@ -871,21 +974,21 @@ def print_progress(
     )
 
     meter_text = (
-        colorize(sym("meter_l"), "steel")
+        colorize(sym("meter_l"), "frame")
         + colorize_gradient(filled, GRADIENT_START, flow_color, bold=True)
         + colorize(partial, flow_color, bold=True)
-        + colorize(empty, "steel")
-        + colorize(sym("meter_r"), "steel")
+        + colorize(empty, "frame")
+        + colorize(sym("meter_r"), "frame")
     )
     label_block = colorize(
         fit_text(label.upper(), PROGRESS_LABEL_WIDTH).ljust(PROGRESS_LABEL_WIDTH),
         flow_color,
         bold=True,
     )
-    percent_text = colorize(f"{round(ratio * 100):3d}%", "white", bold=True)
-    page_text = colorize(f"{sym('lbl_page')}{page_number:02d}", "bright_blue", bold=True)
-    nodes_text = colorize(f"{sym('lbl_delta')}{nodes_in_page}", "bright_green", bold=True)
-    total_text = colorize(f"{sym('lbl_sigma')}{total_nodes}", "gray")
+    percent_text = colorize(f"{round(ratio * 100):3d}%", "emphasis", bold=True)
+    page_text = colorize(f"{sym('lbl_page')}{page_number:02d}", "data", bold=True)
+    nodes_text = colorize(f"{sym('lbl_delta')}{nodes_in_page}", "ok", bold=True)
+    total_text = colorize(f"{sym('lbl_sigma')}{total_nodes}", "muted")
 
     print(
         rail_prefix()
@@ -911,12 +1014,12 @@ def print_metric_list(title: str, items: list[tuple[str, str]], tone: str = "suc
             f"SEQUENCE COMPLETE  {separator}  runtime={format_runtime()}  "
             f"{separator}  trace={build_trace_code(title)}  {separator}  report-ready"
         )
-        print(colorize(box_border(width, top=True), "bright_magenta", bold=True))
+        print(colorize(box_border(width, top=True), "brand", bold=True))
         print_box_center_row(
             footer,
             width,
-            "bright_green",
+            "ok",
             bold=True,
-            frame_color="bright_magenta",
+            frame_color="brand",
         )
-        print(colorize(box_border(width, top=False), "bright_magenta", bold=True))
+        print(colorize(box_border(width, top=False), "brand", bold=True))
