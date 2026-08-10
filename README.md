@@ -17,6 +17,7 @@ El proyecto está diseñado para equipos SOC, MSSP y analistas de identidad que 
 - [Propósito](#propósito)
 - [Qué hace el proyecto](#qué-hace-el-proyecto)
 - [Requisitos](#requisitos)
+- [Compatibilidad de plataformas](#compatibilidad-de-plataformas)
 - [Instalación rápida](#instalación-rápida)
 - [Configuración](#configuración)
 - [Permisos de API en CrowdStrike](#permisos-de-api-en-crowdstrike)
@@ -66,11 +67,43 @@ El pipeline automatiza las siguientes tareas:
 
 ### Requisitos generales
 
-- Python 3.10 o superior.
+- Python 3.10 o superior. El código usa sintaxis de tipos moderna (`list[dict]`, `str | None`), por lo que versiones anteriores fallan al importar.
 - Acceso a CrowdStrike Falcon.
 - Identity Protection habilitado en el tenant.
 - API Client con permisos de Identity Protection.
-- PowerShell en Windows.
+- Una shell interactiva: Bash o Zsh en Linux, PowerShell en Windows.
+- Salida HTTPS hacia `api*.crowdstrike.com` permitida en el firewall.
+
+### Requisitos específicos de Linux
+
+En la mayoría de las distribuciones Python ya viene instalado, pero el módulo `venv` y `pip` suelen empaquetarse aparte.
+
+Debian, Ubuntu y WSL:
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip git
+```
+
+RHEL, Rocky, AlmaLinux y Fedora:
+
+```bash
+sudo dnf install -y python3 python3-pip git
+```
+
+Arch y derivados:
+
+```bash
+sudo pacman -S --needed python python-pip git
+```
+
+Verifica la versión disponible antes de continuar:
+
+```bash
+python3 --version
+```
+
+Si la distribución trae una versión menor a 3.10, instala una versión más reciente mediante el gestor de paquetes de la distro, `pyenv` o los paquetes `deadsnakes` en Debian y Ubuntu.
 
 ### Requisitos para desarrollo
 
@@ -91,13 +124,72 @@ Deben estar declaradas en `requirements.txt`.
 
 ---
 
+## Compatibilidad de plataformas
+
+El proyecto es Python puro y multiplataforma. Corre en Linux sin modificaciones y sin dependencias adicionales.
+
+Razones técnicas:
+
+- Todas las rutas se construyen con `pathlib.Path`, por lo que el separador de directorios se resuelve según el sistema operativo.
+- No se usan APIs exclusivas de Windows como `os.startfile`, `winreg` ni llamadas a `cmd` o PowerShell.
+- Las dependencias `crowdstrike-falconpy` y `openpyxl` son puro Python y publican wheels universales.
+- La salida en consola usa secuencias ANSI estándar, soportadas de forma nativa por cualquier terminal de Linux.
+- La comunicación con CrowdStrike es HTTPS mediante FalconPy, sin componentes nativos del sistema.
+
+Diferencias prácticas al ejecutar en Linux frente a Windows:
+
+| Aspecto | Linux | Windows |
+| --- | --- | --- |
+| Intérprete | `python3` | `python` |
+| Activación del entorno virtual | `source .venv/bin/activate` | `.venv\Scripts\Activate.ps1` |
+| Ejecutable del entorno virtual | `.venv/bin/python` | `.venv\Scripts\python.exe` |
+| Definición de variables de entorno | `export VAR="valor"` | `$env:VAR="valor"` |
+| Rutas de salida personalizadas | `/opt/identity/output` | `C:\Temp\identity_output` |
+| Colores en consola | Nativos | Requieren terminal con soporte ANSI |
+
+El resto del comportamiento del pipeline, incluidos nombres de archivo, hojas del Excel, modos de artefactos y auditoría, es idéntico en ambas plataformas.
+
+---
+
 ## Instalación rápida
 
 Usa este flujo si vas a clonar el repositorio y ejecutar el proyecto desde cero.
 
+### Linux
+
+```bash
+git clone <URL_DEL_REPOSITORIO>
+cd Identity-Report
+
+python3 -m venv .venv
+source .venv/bin/activate
+
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Una vez activado el entorno virtual, `python` y `pip` apuntan al intérprete del `.venv`, por lo que ya no es necesario usar `python3` explícitamente.
+
+Verifica que las dependencias principales se hayan instalado correctamente:
+
+```bash
+python -c "import falconpy; print(falconpy.__version__)"
+python -c "import openpyxl; print(openpyxl.__version__)"
+```
+
+Si ambos comandos imprimen una versión, el ambiente está listo.
+
+Para salir del entorno virtual:
+
+```bash
+deactivate
+```
+
+### Windows
+
 ```powershell
 git clone <URL_DEL_REPOSITORIO>
-cd Identity_Report
+cd Identity-Report
 
 python -m venv .venv
 .venv\Scripts\Activate.ps1
@@ -105,15 +197,6 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
-
-Verifica que las dependencias principales se hayan instalado correctamente:
-
-```powershell
-python -c "import falconpy; print(falconpy.__version__)"
-python -c "import openpyxl; print(openpyxl.__version__)"
-```
-
-Si ambos comandos imprimen una versión, el ambiente está listo.
 
 ---
 
@@ -146,7 +229,53 @@ El proyecto usa variables de entorno. No se recomienda hardcodear credenciales, 
 | `FALCON_REPORT_NAME` | `identity_risk_report` | Nombre lógico de la corrida. |
 | `FALCON_SAMPLE_LIMIT_PER_RISK` | `3` | Cantidad máxima de muestras raw por tipo de riesgo. |
 
-### Ejemplo de configuración en PowerShell
+### Variables de presentación en consola
+
+Estas variables no afectan el contenido del reporte, solo cómo se dibuja la salida en pantalla.
+
+| Variable | Efecto |
+| --- | --- |
+| `FALCON_CONSOLE_ASCII` | Con cualquier valor distinto de vacío, `0`, `false` o `no`, fuerza el juego de glifos ASCII en lugar del Unicode. Útil en terminales antiguas o cuando la fuente no tiene box-drawing. |
+| `NO_COLOR` | Convención estándar. Si está definida, desactiva todo el color ANSI. |
+
+El proyecto detecta automáticamente las capacidades de la terminal, así que normalmente no necesitas definir ninguna de las dos:
+
+- **Glifos:** usa Unicode cuando la codificación de salida es UTF-8; si no, cae a ASCII.
+- **Color:** se desactiva solo cuando la salida no es una terminal interactiva, por lo que redirigir a un archivo produce texto limpio sin secuencias de escape.
+- **Profundidad de color:** usa 24 bits si `COLORTERM` es `truecolor` o `24bit`, 256 colores si `TERM` contiene `256color`, y 16 colores en cualquier otro caso.
+
+Ejemplo para forzar la salida más compatible posible:
+
+```bash
+FALCON_CONSOLE_ASCII=1 NO_COLOR=1 python main.py
+```
+
+### Ejemplo de configuración en Linux
+
+En Bash o Zsh las variables se definen con `export`. Deben exportarse en la misma shell desde la que se ejecutará el pipeline.
+
+```bash
+export FALCON_CLIENT_ID="TU_CLIENT_ID"
+export FALCON_CLIENT_SECRET="TU_CLIENT_SECRET"
+export FALCON_TARGET_DOMAIN="cliente.local"
+export FALCON_DELIVERABLE_NAME="ACME"
+export FALCON_PAGE_SIZE="1000"
+export FALCON_OUTPUT_DIR="output"
+export FALCON_REPORT_NAME="identity_risk_report"
+export FALCON_SAMPLE_LIMIT_PER_RISK="3"
+export FALCON_BASE_URL="https://api.us-2.crowdstrike.com"
+export FALCON_ARTIFACT_MODE="final_only"
+```
+
+Confirma que las variables quedaron cargadas antes de ejecutar:
+
+```bash
+env | grep FALCON_ | grep -v SECRET
+```
+
+Se omite el secret de forma deliberada para no exponerlo en pantalla ni en el historial de la terminal.
+
+### Ejemplo de configuración en Windows
 
 ```powershell
 $env:FALCON_CLIENT_ID="TU_CLIENT_ID"
@@ -168,9 +297,43 @@ El repositorio incluye un archivo `.env.example` como plantilla de referencia.
 Importante:
 
 - El proyecto no carga automáticamente archivos `.env`.
-- Las variables deben exportarse en la sesión de PowerShell antes de ejecutar.
+- Las variables deben exportarse en la sesión de la shell antes de ejecutar, con `export` en Linux o `$env:` en Windows.
 - No se deben usar valores genéricos como `Cliente`, `Test` o `Demo` en una corrida real.
 - No se deben guardar credenciales reales dentro del repositorio.
+
+### Cargar variables desde un archivo en Linux
+
+Como el proyecto no lee `.env` por sí mismo, en Linux puedes cargarlo manualmente a la sesión actual. Copia la plantilla y edita los valores:
+
+```bash
+cp .env.example .env
+chmod 600 .env
+```
+
+Luego exporta el contenido antes de ejecutar:
+
+```bash
+set -a
+source ./.env
+set +a
+```
+
+`set -a` hace que cada asignación leída se exporte automáticamente al entorno, y `set +a` restaura el comportamiento normal de la shell.
+
+Consideraciones:
+
+- El archivo `.env` está en `.gitignore` y no debe versionarse.
+- `chmod 600` restringe la lectura al propietario del archivo, lo cual es importante en hosts compartidos o jump servers.
+- El formato debe ser `CLAVE=valor` sin `export`, sin comentarios en la misma línea y sin espacios alrededor del `=`.
+- Si un valor contiene espacios o caracteres especiales, encierra el valor en comillas dobles.
+
+Como alternativa, si prefieres no dejar el secret en disco, exporta solo las credenciales de forma interactiva y deja el resto en el archivo:
+
+```bash
+read -rsp "Client Secret: " FALCON_CLIENT_SECRET && export FALCON_CLIENT_SECRET && echo
+```
+
+`read -rs` evita que el valor se muestre en pantalla y no lo guarda en el historial de la shell.
 
 ### Recomendación para `FALCON_BASE_URL`
 
@@ -246,7 +409,72 @@ Aunque el uso principal del proyecto es de lectura, el endpoint GraphQL de Ident
 
 ## Uso
 
-Una vez configuradas las variables de entorno, ejecuta:
+### Ejecución en Linux
+
+Con el entorno virtual activado y las variables exportadas, ejecuta desde la raíz del proyecto:
+
+```bash
+python main.py
+```
+
+También puedes ejecutar el pipeline sin activar el entorno virtual, invocando directamente su intérprete:
+
+```bash
+.venv/bin/python main.py
+```
+
+Importante: ejecuta siempre desde la raíz del proyecto. Si `FALCON_OUTPUT_DIR` contiene una ruta relativa como `output`, el proyecto la resuelve contra el directorio de trabajo actual, no contra la ubicación de `main.py`. Ejecutar desde otra carpeta generaría artefactos y el Excel final en ubicaciones inesperadas. Si necesitas lanzarlo desde cualquier ruta, usa una ruta absoluta en `FALCON_OUTPUT_DIR`.
+
+### Ejecución completa de referencia en Linux
+
+Secuencia mínima para una corrida limpia:
+
+```bash
+cd ~/Identity-Report
+source .venv/bin/activate
+
+export FALCON_CLIENT_ID="TU_CLIENT_ID"
+export FALCON_CLIENT_SECRET="TU_CLIENT_SECRET"
+export FALCON_TARGET_DOMAIN="cliente.local"
+export FALCON_DELIVERABLE_NAME="ACME"
+export FALCON_BASE_URL="https://api.us-2.crowdstrike.com"
+export FALCON_ARTIFACT_MODE="final_only"
+
+python main.py
+```
+
+### Script auxiliar opcional
+
+Si ejecutas el pipeline con frecuencia, puedes crear un lanzador local que active el entorno, cargue variables y ejecute la corrida. Este archivo no forma parte del repositorio y no debe versionarse si contiene datos de cliente.
+
+```bash
+cat > run.sh <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+set -a
+source ./.env
+set +a
+
+exec ./.venv/bin/python main.py
+EOF
+
+chmod +x run.sh
+```
+
+Ejecución:
+
+```bash
+./run.sh
+```
+
+`set -euo pipefail` aborta el script ante variables no definidas o comandos fallidos, y `cd "$(dirname "$0")"` garantiza que la corrida siempre ocurra desde la raíz del proyecto, independientemente de desde dónde se invoque.
+
+Agrega `run.sh` y `.env` a tu `.gitignore` local si el script incluye valores reales del cliente.
+
+### Ejecución en Windows
 
 ```powershell
 python main.py
@@ -286,7 +514,7 @@ Identity_Risk_Assessment_ACME_2026-04-20_v3.xlsx
 ## Estructura del proyecto
 
 ```text
-Identity_Report/
+Identity-Report/
 |-- main.py
 |-- config.py
 |-- queries.py
@@ -397,25 +625,40 @@ El Excel final se genera en el directorio padre de `FALCON_OUTPUT_DIR`.
 
 Con la configuración por defecto:
 
-```powershell
-$env:FALCON_OUTPUT_DIR="output"
+```bash
+export FALCON_OUTPUT_DIR="output"
 ```
 
 el Excel se genera en la raíz del proyecto, ya que el directorio padre de `output/` corresponde a la carpeta base del repositorio.
 
-Si `FALCON_OUTPUT_DIR` se cambia a otra ruta, el Excel final se generará en el padre de esa ruta. Por ejemplo:
+Si `FALCON_OUTPUT_DIR` se cambia a otra ruta, el Excel final se generará en el padre de esa ruta. Por ejemplo, en Linux:
 
-```powershell
-$env:FALCON_OUTPUT_DIR="C:\Temp\identity_output"
+```bash
+export FALCON_OUTPUT_DIR="/opt/identity/reportes/output"
 ```
 
 En ese caso, el Excel final quedaría en:
 
 ```text
-C:\Temp\
+/opt/identity/reportes/
 ```
 
+El equivalente en Windows sería:
+
+```powershell
+$env:FALCON_OUTPUT_DIR="C:\Temp\identity_output"
+```
+
+con el Excel final en `C:\Temp\`.
+
 Esto permite separar artefactos intermedios del entregable final, pero debe tomarse en cuenta si se personaliza `FALCON_OUTPUT_DIR`.
+
+Consideraciones adicionales en Linux:
+
+- El usuario que ejecuta el pipeline necesita permiso de escritura tanto en `FALCON_OUTPUT_DIR` como en su directorio padre, ya que el Excel final se escribe en el padre.
+- Rutas relativas se resuelven contra el directorio de trabajo actual. Usa rutas absolutas si el pipeline se lanza desde cron, systemd o un wrapper.
+- Evita rutas dentro de `/tmp` para entregables si el host limpia ese directorio al reiniciar.
+- Si el destino está en un montaje de red como NFS, CIFS o SMB, valida que permita escritura y borrado, ya que el modo `final_only` necesita eliminar la carpeta de la corrida.
 
 ---
 
@@ -452,7 +695,16 @@ Uso recomendado:
 
 Nota técnica:
 
-La eliminación de artefactos se realiza como una operación de limpieza posterior a la generación del reporte. Si Windows, OneDrive, un antivirus, un proceso externo o permisos del sistema bloquean archivos o carpetas, la carpeta de artefactos puede conservarse y el proyecto mostrará una nota en consola. En ese caso, se debe revisar y eliminar manualmente la carpeta de la corrida si contiene información sensible.
+La eliminación de artefactos se realiza como una operación de limpieza posterior a la generación del reporte. Si un proceso externo, un agente de sincronización, un antivirus o los permisos del sistema bloquean archivos o carpetas, la carpeta de artefactos puede conservarse y el proyecto mostrará una nota en consola. En ese caso, se debe revisar y eliminar manualmente la carpeta de la corrida si contiene información sensible.
+
+En Windows los bloqueos suelen provenir de OneDrive, antivirus o archivos abiertos en Excel. En Linux la causa habitual es distinta: permisos insuficientes sobre la carpeta de la corrida, propiedad del directorio por otro usuario, o un montaje de red o de solo lectura. Verificación y limpieza manual en Linux:
+
+```bash
+ls -la "$FALCON_OUTPUT_DIR/runs/"
+rm -rf "$FALCON_OUTPUT_DIR/runs/<nombre_de_la_corrida>"
+```
+
+Revisa la ruta antes de ejecutar `rm -rf`, ya que la operación no es reversible.
 
 ### `standard`
 
@@ -492,7 +744,13 @@ Uso recomendado:
 - Incorporación de nuevos parsers.
 - Validación de cambios en el esquema de respuesta.
 
-Para operación normal en MSSP:
+Para operación normal en MSSP, en Linux:
+
+```bash
+export FALCON_ARTIFACT_MODE="final_only"
+```
+
+En Windows:
 
 ```powershell
 $env:FALCON_ARTIFACT_MODE="final_only"
@@ -550,11 +808,156 @@ Orden sugerido de revisión:
 
 No se recomienda entregar el reporte a cliente si existen errores de parser, estructuras inesperadas o riesgos no clasificados sin revisión técnica previa.
 
+### Verificación rápida en Linux
+
+Para confirmar el entregable generado en la corrida más reciente:
+
+```bash
+ls -lt --time-style=long-iso Identity_Risk_Assessment_*.xlsx | head -3
+```
+
+Para confirmar si quedaron artefactos intermedios cuando se usó `final_only`:
+
+```bash
+ls -la "$FALCON_OUTPUT_DIR/runs/" 2>/dev/null || echo "Sin artefactos residuales"
+```
+
+Para abrir el Excel en un entorno de escritorio Linux con LibreOffice o el visor asociado:
+
+```bash
+xdg-open Identity_Risk_Assessment_ACME_2026-04-20.xlsx
+```
+
+Si trabajas en un servidor sin entorno gráfico, copia el archivo a tu estación local antes de revisarlo, por ejemplo con `scp`:
+
+```bash
+scp usuario@servidor:/ruta/Identity_Risk_Assessment_ACME_2026-04-20.xlsx .
+```
+
 ---
 
 ## Troubleshooting
 
-### PowerShell bloquea la activación del entorno virtual
+### Linux: no se puede crear el entorno virtual
+
+Error típico en Debian, Ubuntu o WSL:
+
+```text
+The virtual environment was not created successfully because ensurepip is not available
+```
+
+El módulo `venv` viene en un paquete separado. Instálalo y reintenta:
+
+```bash
+sudo apt install -y python3-venv
+python3 -m venv .venv
+```
+
+### Linux: `python: command not found`
+
+Muchas distribuciones solo exponen `python3`. Usa `python3` para crear el entorno virtual:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python --version
+```
+
+Dentro del entorno virtual activado, `python` sí existe y apunta al intérprete del `.venv`. No es necesario crear alias ni enlaces simbólicos a nivel de sistema.
+
+### Linux: la versión de Python es menor a 3.10
+
+Error típico al ejecutar:
+
+```text
+TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'
+```
+
+El código usa anotaciones de tipo introducidas en Python 3.10. Verifica la versión y recrea el entorno con un intérprete más reciente:
+
+```bash
+python3 --version
+rm -rf .venv
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Linux: `externally-managed-environment` al instalar dependencias
+
+Error típico en distribuciones recientes:
+
+```text
+error: externally-managed-environment
+```
+
+Significa que se intentó instalar con el `pip` del sistema en lugar del `pip` del entorno virtual. La solución correcta es activar el `.venv` antes de instalar:
+
+```bash
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+No uses `--break-system-packages` ni `sudo pip install`, ya que modifica el Python del sistema operativo.
+
+### Linux: `Permission denied` al escribir el Excel o los artefactos
+
+El usuario que ejecuta el pipeline necesita permiso de escritura en `FALCON_OUTPUT_DIR` y en su directorio padre, porque el Excel final se escribe en el padre.
+
+```bash
+ls -ld "$FALCON_OUTPUT_DIR" "$(dirname "$FALCON_OUTPUT_DIR")"
+```
+
+Ajusta permisos o propiedad según corresponda, o define `FALCON_OUTPUT_DIR` en una ruta donde el usuario tenga escritura.
+
+### Linux: la consola no muestra colores o aparecen códigos extraños
+
+El proyecto detecta si la salida es una terminal interactiva y desactiva el color por sí solo cuando no lo es, así que `python main.py > salida.log` ya produce texto limpio.
+
+Si aun así aparecen secuencias como `[36m`, es porque la salida pasa por una herramienta que las captura desde un pseudo-terminal. Fíltralas explícitamente:
+
+```bash
+python main.py | sed -r 's/\x1B\[[0-9;]*m//g' > salida.log
+```
+
+O desactiva el color en origen:
+
+```bash
+NO_COLOR=1 python main.py > salida.log
+```
+
+### Linux: los marcos se ven como signos de interrogación o cuadros vacíos
+
+La terminal o la fuente no soporta los caracteres de box-drawing. Fuerza el juego ASCII:
+
+```bash
+FALCON_CONSOLE_ASCII=1 python main.py
+```
+
+Esto también ocurre si la codificación de salida no es UTF-8. Valida la configuración regional:
+
+```bash
+locale
+python -c "import sys; print(sys.stdout.encoding)"
+```
+
+Si la codificación no es UTF-8, el proyecto cae a ASCII automáticamente. Para habilitar el modo Unicode, exporta una configuración regional UTF-8:
+
+```bash
+export LANG=C.UTF-8
+```
+
+### Linux: las variables de entorno no se aplican
+
+Cada shell tiene su propio entorno. Si exportas las variables en una terminal y ejecutas el pipeline en otra, la configuración no estará disponible. Valida en la misma shell antes de ejecutar:
+
+```bash
+env | grep FALCON_ | grep -v SECRET
+```
+
+Recuerda también que `sudo` no propaga el entorno del usuario por defecto. El pipeline no requiere privilegios elevados, así que no debería ejecutarse con `sudo`.
+
+### Windows: PowerShell bloquea la activación del entorno virtual
 
 Error típico:
 
@@ -569,7 +972,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .venv\Scripts\Activate.ps1
 ```
 
-### `python` no responde o no se reconoce
+### Windows: `python` no responde o no se reconoce
 
 Valida la instalación:
 
@@ -581,15 +984,15 @@ Si no responde, instala Python desde el sitio oficial y marca la opción `Add Py
 
 ### Falta `falconpy`
 
-Instala dependencias:
+Instala dependencias con el entorno virtual activado:
 
-```powershell
+```bash
 pip install -r requirements.txt
 ```
 
 Valida la instalación:
 
-```powershell
+```bash
 python -c "import falconpy; print(falconpy.__version__)"
 ```
 
@@ -597,13 +1000,13 @@ python -c "import falconpy; print(falconpy.__version__)"
 
 Instala dependencias:
 
-```powershell
+```bash
 pip install -r requirements.txt
 ```
 
 O instala el paquete directamente:
 
-```powershell
+```bash
 pip install openpyxl
 ```
 
@@ -618,6 +1021,14 @@ Valida:
 5. Que la ruta donde se va a guardar el Excel permita escritura.
 
 El workbook puede construirse aunque algunas listas vengan vacías, por lo que la ausencia de datos no necesariamente impide la generación del Excel.
+
+En Linux, si el pipeline terminó sin errores pero no encuentras el archivo, probablemente se generó en el directorio padre de `FALCON_OUTPUT_DIR` y no en el directorio desde donde ejecutaste. Localízalo así:
+
+```bash
+find "$(dirname "$FALCON_OUTPUT_DIR")" -maxdepth 1 -name "Identity_Risk_Assessment_*.xlsx" -printf "%T@ %p\n" | sort -n | tail -5
+```
+
+La consola también imprime la ruta completa de cada archivo generado en la sección `Archivos Generados` al final de la corrida.
 
 ### Error HTTP 403 `scope not permitted`
 
@@ -717,6 +1128,19 @@ Esta documentación está separada del README principal para que quienes solo ne
 - Validar cliente, dominio y región antes de cada ejecución.
 - Evitar compartir artefactos raw fuera del equipo autorizado.
 
+Consideraciones específicas de Linux:
+
+- Restringir permisos del archivo de variables si se usa: `chmod 600 .env`.
+- Restringir permisos del directorio de salida cuando el host es compartido: `chmod 700 output`.
+- Evitar pasar el secret como argumento de línea de comandos, ya que sería visible para otros usuarios mediante `ps`.
+- No exportar credenciales en `~/.bashrc` ni `~/.profile` en equipos compartidos, ya que quedan persistentes para todas las sesiones.
+- Considerar que los comandos con `export` quedan en `~/.bash_history`. Puedes evitarlo iniciando el comando con un espacio si `HISTCONTROL` incluye `ignorespace`, o cargando las credenciales con `read -rs`.
+- Limpiar variables sensibles de la sesión al terminar:
+
+```bash
+unset FALCON_CLIENT_ID FALCON_CLIENT_SECRET
+```
+
 Recomendación de `.gitignore`:
 
 ```gitignore
@@ -760,4 +1184,6 @@ Posibles mejoras del proyecto:
 - [CrowdStrike Developer Center](https://developer.crowdstrike.com/)
 - [CrowdStrike OpenAPI Docs](https://developer.crowdstrike.com/docs/openapi/)
 - [Python venv](https://docs.python.org/3/library/venv.html)
+- [Guía oficial de entornos virtuales y paquetes en Python](https://docs.python.org/3/tutorial/venv.html)
+- [Bash Reference Manual](https://www.gnu.org/software/bash/manual/bash.html)
 - [PowerShell Set-ExecutionPolicy](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/set-executionpolicy)
