@@ -1,16 +1,22 @@
 """Reporting layer for JSON, CSV and Excel outputs produced by the pipeline."""
 
+from collections import Counter
 from datetime import datetime
+from math import ceil
 from pathlib import Path
 import re
 
 from actionability import (
+    ACTIONABILITY_DIRECT,
+    PRIORITY_P1,
+    PRIORITY_P2,
     actionability_sort_rank,
     enrich_parsed_risks_with_actionability,
     priority_sort_rank,
 )
 from analytics import (
     build_entity_correlation_rows,
+    build_entity_key,
     build_executive_analytics,
     enrich_parsed_risks_with_entity_correlation,
 )
@@ -35,13 +41,6 @@ PARSER_INVENTORY_FIELDS = [
     "count",
     "percentage",
     "selected_parser",
-]
-RISK_SUMMARY_EXCEL_FIELDS = [
-    "risk_type",
-    "risk_title",
-    "risk_family",
-    "count",
-    "percentage",
 ]
 PARSED_RISK_FIELDS = [
     "entity",
@@ -87,6 +86,10 @@ ATTENTION_PLAN_FIELDS = [
 ]
 PRIORITY_RISK_FIELDS = [
     "risk_title",
+    # Identificador crudo de la API. Venia de la hoja Resumen por Riesgo, que se
+    # retiro por ser un subconjunto de esta; se conserva aqui para trazabilidad
+    # contra Falcon y para poder mapear un hallazgo a su parser.
+    "risk_type",
     "risk_family",
     "count",
     "percentage",
@@ -220,9 +223,8 @@ SHEET_TITLES = {
     "executive": "Resumen Ejecutivo",
     "attention_plan": "Plan de Atencion",
     "priority_risks": "Riesgos Prioritarios",
-    "critical_entities": "Entidades Criticas",
+    "critical_entities": "Entidades Correlacionadas",
     "attack_paths": "Rutas de Ataque",
-    "risk_summary": "Resumen por Riesgo",
     "operating_detail": "Detalle Operativo",
 }
 
@@ -241,6 +243,28 @@ REPORT_THEME = {
     "red": "FF4950",
     "yellow": "FBEC0C",
 }
+
+PERCENTAGE_NUMBER_FORMAT = "0.00%"
+COUNT_NUMBER_FORMAT = "#,##0"
+
+# Geometria de la hoja ejecutiva. Las filas 11-16 alojan las vinetas y las 6-7 el
+# valor de cada tarjeta; ambos bloques usan celdas combinadas con wrap, que no
+# crecen solas. El maximo de vinetas esta acotado al espacio real disponible.
+KPI_VALUE_FONT_SIZE = 20
+KPI_VALUE_ROWS = (6, 7)
+KPI_VALUE_ROW_HEIGHT = 19
+EXECUTIVE_BULLET_ROWS = range(11, 17)
+BULLET_ROW_HEIGHT = 22
+MAX_EXECUTIVE_BULLETS = 6
+
+# Los graficos son objetos flotantes anclados a una celda: no ocupan filas, se
+# dibujan encima. Para saber donde termina el bloque hay que convertir su alto en
+# centimetros a filas, y dejar margen para bordes y redondeo del visor.
+CHART_ANCHOR_ROW = 27
+DEFAULT_ROW_HEIGHT_PT = 15.0
+POINTS_PER_CM = 72.0 / 2.54
+CHART_BOTTOM_MARGIN_ROWS = 1
+NOTE_BODY_ROWS = 4
 
 PERCENTAGE_FIELDS = {"percentage"}
 COUNT_FIELDS = {
@@ -261,6 +285,16 @@ SEVERITY_SORT_ORDER = {
     "INFO": 4,
     "": 5,
 }
+HIGH_SEVERITY_LABELS = {"HIGH", "CRITICAL"}
+
+# Proporcion de hallazgos en P1 a partir de la cual un tipo de riesgo se lee como
+# frente prioritario. Se calibro sobre datos reales: por debajo de este umbral la
+# etiqueta cubria el 92% de los riesgos y por tanto no priorizaba nada.
+CRITICALITY_PRIORITY_SHARE = 0.5
+CRITICALITY_RANK_PRIORITY = 0
+CRITICALITY_RANK_VALIDATE = 1
+CRITICALITY_RANK_SEVERITY = 2
+CRITICALITY_RANK_ROUTINE = 3
 
 
 def sort_parsed_risks(rows: list[dict]) -> list[dict]:
@@ -302,6 +336,61 @@ def determine_attention_status(row: dict) -> str:
     return "Planificar remediacion"
 
 
+def resolve_criticality_reading(
+    priority_counts: Counter,
+    severities: set[str],
+) -> tuple[int, str]:
+    """Grade a risk type by how much of its volume is high priority.
+
+    The previous rule only tested whether a P1 finding existed at all, so a risk
+    with 141 of 897 findings in P1 read exactly like one with 235 of 235. Grading
+    on the share, and quoting the counts, keeps the column informative even when
+    the thresholds need retuning.
+    """
+    total = sum(priority_counts.values())
+
+    if not total:
+        if HIGH_SEVERITY_LABELS & severities:
+            return (
+                CRITICALITY_RANK_SEVERITY,
+                "Presenta severidad alta en al menos una entidad.",
+            )
+        return (
+            CRITICALITY_RANK_ROUTINE,
+            "Sin hallazgos parseados; gestionar dentro del plan regular de mejora.",
+        )
+
+    p1_count = priority_counts.get(PRIORITY_P1, 0)
+    p2_count = priority_counts.get(PRIORITY_P2, 0)
+    p1_share = p1_count / total
+    # Un decimal, no cero: redondeando a entero un 49.8% se muestra como "50%" y
+    # contradice visiblemente la banda en la que cayo.
+    evidence = f"{p1_count:,} de {total:,} hallazgos en P1 ({p1_share * 100:.1f}%)."
+
+    if p1_share >= CRITICALITY_PRIORITY_SHARE:
+        return (
+            CRITICALITY_RANK_PRIORITY,
+            f"Atencion prioritaria: {evidence}",
+        )
+
+    if p1_count or p2_count:
+        return (
+            CRITICALITY_RANK_VALIDATE,
+            f"Requiere validacion y plan de remediacion: {evidence}",
+        )
+
+    if HIGH_SEVERITY_LABELS & severities:
+        return (
+            CRITICALITY_RANK_SEVERITY,
+            "Presenta severidad alta en al menos una entidad.",
+        )
+
+    return (
+        CRITICALITY_RANK_ROUTINE,
+        f"Gestionar dentro del plan regular de mejora: {evidence}",
+    )
+
+
 def build_priority_risk_rows(risk_summary_rows: list[dict], parsed_risks: list[dict]) -> list[dict]:
     risk_context = {}
     for row in parsed_risks:
@@ -310,38 +399,28 @@ def build_priority_risk_rows(risk_summary_rows: list[dict], parsed_risks: list[d
             risk_type,
             {
                 "severities": set(),
-                "priorities": set(),
+                "priority_counts": Counter(),
                 "entities": set(),
             },
         )
         context["severities"].add(str(row.get("severity", "") or "").upper())
-        context["priorities"].add(str(row.get("review_priority", "") or "").upper())
-        context["entities"].add(
-            (
-                str(row.get("entity", "") or ""),
-                str(row.get("secondary_identifier", "") or ""),
-                str(row.get("entity_type", "") or ""),
-            )
-        )
+        context["priority_counts"][str(row.get("review_priority", "") or "").upper()] += 1
+        context["entities"].add(build_entity_key(row))
 
     priority_rows = []
     for row in risk_summary_rows:
         risk_type = str(row.get("risk_type", "") or "")
         context = risk_context.get(risk_type, {})
-        priorities = context.get("priorities", set())
+        priority_counts = context.get("priority_counts", Counter())
         severities = context.get("severities", set())
         entity_count = len(context.get("entities", set()))
         count = int(row.get("count", 0) or 0)
         percentage = float(row.get("percentage", 0) or 0)
 
-        if "P1" in priorities:
-            criticality_note = "Requiere atencion prioritaria por criticidad o correlacion."
-        elif "P2" in priorities:
-            criticality_note = "Requiere validacion y plan de remediacion."
-        elif {"HIGH", "CRITICAL"} & severities:
-            criticality_note = "Presenta severidad alta en al menos una entidad."
-        else:
-            criticality_note = "Gestionar dentro del plan regular de mejora."
+        criticality_rank, criticality_note = resolve_criticality_reading(
+            priority_counts=priority_counts,
+            severities=severities,
+        )
 
         if entity_count:
             concentration_note = (
@@ -354,18 +433,22 @@ def build_priority_risk_rows(risk_summary_rows: list[dict], parsed_risks: list[d
         priority_rows.append(
             {
                 "risk_title": row.get("risk_title", row.get("risk_type", "")),
+                "risk_type": risk_type,
                 "risk_family": row.get("risk_family", ""),
                 "count": count,
                 "percentage": percentage,
                 "criticality_note": criticality_note,
                 "concentration_note": concentration_note,
+                "criticality_rank": criticality_rank,
             }
         )
 
+    # Se ordena por el rango numerico, no por el texto de la nota: buscar un substring
+    # dentro del mensaje rompia el orden en silencio al reescribir la redaccion.
     return sorted(
         priority_rows,
         key=lambda item: (
-            0 if "prioritaria" in item["criticality_note"] else 1,
+            int(item.get("criticality_rank", CRITICALITY_RANK_ROUTINE) or 0),
             -int(item.get("count", 0) or 0),
             str(item.get("risk_title", "") or ""),
         ),
@@ -634,16 +717,19 @@ def save_technical_excel(
     chart_data_sheet = workbook.create_sheet(title="_chart_data")
     chart_data_sheet.sheet_state = "hidden"
 
+    # Orden de general a especifico, que es como el cliente recorre el reporte:
+    # resumen ejecutivo, que atacar primero, la lista de trabajo, donde se
+    # concentra, las cadenas de ataque y al final el respaldo tecnico.
     sheet_specs = [
-        (
-            SHEET_TITLES["attention_plan"],
-            attention_plan_rows,
-            ATTENTION_PLAN_FIELDS,
-        ),
         (
             SHEET_TITLES["priority_risks"],
             priority_risk_rows,
             PRIORITY_RISK_FIELDS,
+        ),
+        (
+            SHEET_TITLES["attention_plan"],
+            attention_plan_rows,
+            ATTENTION_PLAN_FIELDS,
         ),
         (
             SHEET_TITLES["critical_entities"],
@@ -655,15 +741,13 @@ def save_technical_excel(
     if attack_paths:
         sheet_specs.append((SHEET_TITLES["attack_paths"], attack_paths, ATTACK_PATH_FIELDS))
 
-    sheet_specs.extend(
-        [
-            (SHEET_TITLES["risk_summary"], risk_summary_rows, RISK_SUMMARY_EXCEL_FIELDS),
-            (
-                SHEET_TITLES["operating_detail"],
-                operating_detail_rows,
-                OPERATING_DETAIL_FIELDS,
-            ),
-        ]
+    # El detalle operativo cierra el workbook como apendice tecnico.
+    sheet_specs.append(
+        (
+            SHEET_TITLES["operating_detail"],
+            operating_detail_rows,
+            OPERATING_DETAIL_FIELDS,
+        )
     )
 
     sheets = {}
@@ -904,10 +988,10 @@ def apply_column_formats(worksheet, fieldnames: list[str], alignment_cls) -> Non
         ):
             for current in cell:
                 if fieldname in PERCENTAGE_FIELDS and isinstance(current.value, (int, float)):
-                    current.number_format = "0.00%"
+                    current.number_format = PERCENTAGE_NUMBER_FORMAT
                     current.alignment = alignment_cls(horizontal="right", vertical="top")
                 elif fieldname in COUNT_FIELDS and isinstance(current.value, (int, float)):
-                    current.number_format = "#,##0"
+                    current.number_format = COUNT_NUMBER_FORMAT
                     current.alignment = alignment_cls(horizontal="right", vertical="top")
                 elif fieldname in URL_FIELDS and current.value:
                     current.hyperlink = str(current.value)
@@ -994,26 +1078,55 @@ def build_executive_summary_sheet(
     subtitle_cell.fill = accent_fill
     subtitle_cell.alignment = alignment_cls(horizontal="center", vertical="center")
 
+    # Las seis tarjetas mezclan alcance, gravedad y esfuerzo, no solo volumen. Se
+    # omiten dominio y riesgo principal porque las tablas de las filas 18-24 los
+    # listan completos justo debajo.
     kpis = [
-        ("Riesgos detectados", f"{metrics['total_risks']:,}"),
-        ("Tipos de riesgo", f"{metrics['total_risk_types']:,}"),
-        ("Dominio principal", metrics["lead_family"]),
-        ("Riesgo principal", metrics["lead_risk_title"]),
-        ("Top 3 concentran", f"{metrics['top3_share']:.2f}%"),
-        ("Rutas de ataque", f"{metrics['attack_path_count']:,}"),
+        ("Riesgos detectados", metrics["total_risks"], COUNT_NUMBER_FORMAT),
+        ("Entidades afectadas", metrics["distinct_entities"], COUNT_NUMBER_FORMAT),
+        ("Severidad maxima", build_severity_caption(metrics), None),
+        ("Prioritario y accionable", metrics["priority_direct_count"], COUNT_NUMBER_FORMAT),
+        ("Top 3 concentran", float(metrics["top3_share"]) / 100, PERCENTAGE_NUMBER_FORMAT),
+        ("Rutas de ataque", metrics["attack_path_count"], COUNT_NUMBER_FORMAT),
     ]
 
-    card_ranges = ["A5:B7", "C5:D7", "E5:F7", "G5:H7", "I5:J7", "K5:L7"]
-    for (label, value), cell_range in zip(kpis, card_ranges):
-        executive_sheet.merge_cells(cell_range)
-        cell = executive_sheet[cell_range.split(":")[0]]
-        cell.value = f"{label}\n{value}"
-        cell.font = font_cls(size=12, bold=True, color=REPORT_THEME["ink"])
-        cell.fill = card_fill
-        cell.alignment = alignment_cls(horizontal="center", vertical="center", wrap_text=True)
-        for row in executive_sheet[cell_range]:
-            for current in row:
-                current.border = border
+    # Cada tarjeta ocupa 3 filas, igual que antes, pero partida en dos merges para
+    # que el valor pueda dominar tipograficamente sobre la etiqueta.
+    card_ranges = [
+        ("A5:B5", "A6:B7"),
+        ("C5:D5", "C6:D7"),
+        ("E5:F5", "E6:F7"),
+        ("G5:H5", "G6:H7"),
+        ("I5:J5", "I6:J7"),
+        ("K5:L5", "K6:L7"),
+    ]
+    if len(kpis) != len(card_ranges):
+        raise ValueError(
+            f"El ejecutivo define {len(kpis)} KPI y {len(card_ranges)} tarjetas; "
+            "ambos deben coincidir."
+        )
+
+    for (label, value, number_format), (label_range, value_range) in zip(kpis, card_ranges):
+        write_kpi_card(
+            executive_sheet,
+            label_range=label_range,
+            value_range=value_range,
+            label=label,
+            value=value,
+            number_format=number_format,
+            font_cls=font_cls,
+            fill=card_fill,
+            alignment_cls=alignment_cls,
+            border=border,
+        )
+
+    # openpyxl no auto-ajusta el alto de celdas combinadas, asi que el texto con
+    # wrap se recorta silenciosamente si la fila queda en el alto por defecto.
+    # Fijar el alto no mueve ningun rango: los anclajes son por celda.
+    for row_index in KPI_VALUE_ROWS:
+        executive_sheet.row_dimensions[row_index].height = KPI_VALUE_ROW_HEIGHT
+    for row_index in EXECUTIVE_BULLET_ROWS:
+        executive_sheet.row_dimensions[row_index].height = BULLET_ROW_HEIGHT
 
     make_section_header(
         executive_sheet,
@@ -1036,7 +1149,9 @@ def build_executive_summary_sheet(
     write_bullet_box(
         executive_sheet,
         "A11:F16",
-        analytics["key_findings"] + analytics["operational_highlights"][:1],
+        (analytics["key_findings"] + analytics["operational_highlights"])[
+            :MAX_EXECUTIVE_BULLETS
+        ],
         font_cls,
         soft_fill,
         alignment_cls,
@@ -1116,48 +1231,79 @@ def build_executive_summary_sheet(
         rows=list(zip(analytics["family_chart_labels"], [count for _, count in analytics["condensed_families"]])),
     )
 
+    top_risk_rows = len(analytics["top_risks"])
+    top_risk_label_length = max(
+        (len(label) for label in analytics["top_risk_chart_labels"]),
+        default=10,
+    )
+    family_rows = len(analytics["condensed_families"])
+    family_label_length = max(
+        (len(label) for label in analytics["family_chart_labels"]),
+        default=10,
+    )
+
     add_top_risks_chart(
         executive_sheet,
         chart_data_sheet=chart_data_sheet,
-        anchor="A27",
+        anchor=f"A{CHART_ANCHOR_ROW}",
         title="Top 5 riesgos por cantidad",
         reference_cls=reference_cls,
         bar_chart_cls=bar_chart_cls,
         data_label_list_cls=data_label_list_cls,
-        rows=len(analytics["top_risks"]),
-        max_label_length=max((len(label) for label in analytics["top_risk_chart_labels"]), default=10),
+        rows=top_risk_rows,
+        max_label_length=top_risk_label_length,
     )
     add_family_distribution_chart(
         executive_sheet,
         chart_data_sheet=chart_data_sheet,
-        anchor="H27",
+        # Columna G, igual que su encabezado G18:L18 y su tabla en start_col=7.
+        anchor=f"G{CHART_ANCHOR_ROW}",
         title="Top dominios por exposicion",
         reference_cls=reference_cls,
         bar_chart_cls=bar_chart_cls,
         data_label_list_cls=data_label_list_cls,
-        rows=len(analytics["condensed_families"]),
-        max_label_length=max((len(label) for label in analytics["family_chart_labels"]), default=10),
+        rows=family_rows,
+        max_label_length=family_label_length,
     )
+
+    # La nota se coloca despues del grafico mas alto, no en una fila fija: los
+    # graficos son objetos flotantes anclados a una celda y su alto lo decide
+    # get_chart_dimensions, asi que una fila fija deja una holgura de 4 puntos que
+    # cualquier borde o diferencia de DPI del visor convierte en solape.
+    note_header_row = resolve_note_start_row(
+        [
+            get_chart_dimensions(top_risk_rows, top_risk_label_length)[0],
+            get_chart_dimensions(family_rows, family_label_length)[0],
+        ]
+    )
+    note_body_row = note_header_row + 1
+    note_body_last_row = note_body_row + NOTE_BODY_ROWS - 1
 
     make_section_header(
         executive_sheet,
-        "A49:L49",
+        f"A{note_header_row}:L{note_header_row}",
         "Nota Metodologica",
         font_cls,
         section_fill,
         alignment_cls,
         border,
     )
-    executive_sheet.merge_cells("A50:L53")
-    note_cell = executive_sheet["A50"]
+    executive_sheet.merge_cells(f"A{note_body_row}:L{note_body_last_row}")
+    note_cell = executive_sheet[f"A{note_body_row}"]
     note_cell.value = (
         "Esta vista resume la exposicion observada y prioriza la atencion operativa. "
-        "Las hojas visibles estan orientadas a revision MSSP y conversacion con cliente: "
-        "acciones, entidades criticas, riesgos principales y detalle tecnico necesario."
+        "La priorizacion combina volumen, criticidad, accionabilidad y correlacion por entidad. "
+        "La severidad reportada corresponde a la entidad, no a cada hallazgo individual. "
+        "Las hojas siguen un orden de general a especifico: riesgos prioritarios, "
+        "plan de atencion, entidades correlacionadas, rutas de ataque y detalle tecnico."
     )
     note_cell.alignment = alignment_cls(wrap_text=True, vertical="top")
     note_cell.fill = accent_fill
-    note_cell.border = border
+    # Borde en todo el rango combinado, igual que los encabezados y las vinetas.
+    # Aplicarlo solo a la primera celda dejaba el bloque sin marco a la derecha.
+    for row in executive_sheet[f"A{note_body_row}:L{note_body_last_row}"]:
+        for current in row:
+            current.border = border
 
     executive_sheet.column_dimensions["A"].width = 28
     executive_sheet.column_dimensions["B"].width = 12
@@ -1203,9 +1349,9 @@ def write_helper_table(
             cell.alignment = alignment_cls(vertical="top", wrap_text=True)
             cell.border = border
             if isinstance(value, float) and headers[col_offset] == "Porcentaje":
-                cell.number_format = "0.00%"
+                cell.number_format = PERCENTAGE_NUMBER_FORMAT
             elif isinstance(value, int):
-                cell.number_format = "#,##0"
+                cell.number_format = COUNT_NUMBER_FORMAT
 
 
 def add_top_risks_chart(
@@ -1280,6 +1426,14 @@ def add_family_distribution_chart(
     worksheet.add_chart(chart, anchor)
 
 
+def resolve_note_start_row(chart_heights_cm: list[float]) -> int:
+    """Return the first free row below the tallest anchored chart."""
+    tallest_cm = max(chart_heights_cm, default=0.0)
+    height_points = tallest_cm * POINTS_PER_CM
+    spanned_rows = ceil(height_points / DEFAULT_ROW_HEIGHT_PT)
+    return CHART_ANCHOR_ROW + spanned_rows + CHART_BOTTOM_MARGIN_ROWS
+
+
 def get_chart_dimensions(rows: int, max_label_length: int) -> tuple[float, float]:
     chart_height = max(8.5, min(13.0, 6.5 + (rows * 1.0)))
     chart_width = max(11.5, min(16.0, 9.5 + (max_label_length * 0.16)))
@@ -1321,6 +1475,60 @@ def make_section_header(
             cell.border = border
 
 
+def build_severity_caption(metrics: dict) -> str:
+    """Describe the observed severity ceiling in one line for the executive card."""
+    max_severity = str(metrics.get("max_severity", "") or "Sin datos")
+    high_critical = int(metrics.get("high_critical_count", 0) or 0)
+
+    if high_critical:
+        return f"{max_severity} · {high_critical:,} altas"
+    return f"{max_severity} · 0 criticas"
+
+
+def write_kpi_card(
+    worksheet,
+    label_range: str,
+    value_range: str,
+    label: str,
+    value,
+    number_format,
+    font_cls,
+    fill,
+    alignment_cls,
+    border,
+) -> None:
+    """Render one executive KPI card as a small label above a dominant value."""
+    for cell_range, text, font, fmt in (
+        (
+            label_range,
+            label,
+            font_cls(size=9, bold=False, color=REPORT_THEME["ink_soft"]),
+            None,
+        ),
+        (
+            value_range,
+            value,
+            font_cls(size=KPI_VALUE_FONT_SIZE, bold=True, color=REPORT_THEME["ink"]),
+            number_format,
+        ),
+    ):
+        worksheet.merge_cells(cell_range)
+        cell = worksheet[cell_range.split(":")[0]]
+        cell.value = text
+        cell.font = font
+        cell.fill = fill
+        cell.alignment = alignment_cls(
+            horizontal="center",
+            vertical="center",
+            wrap_text=True,
+        )
+        if fmt:
+            cell.number_format = fmt
+        for row in worksheet[cell_range]:
+            for current in row:
+                current.border = border
+
+
 def write_bullet_box(
     worksheet,
     cell_range: str,
@@ -1348,7 +1556,6 @@ def color_sheet_tabs(workbook) -> None:
         SHEET_TITLES["priority_risks"]: REPORT_THEME["magenta"],
         SHEET_TITLES["critical_entities"]: REPORT_THEME["purple"],
         SHEET_TITLES["attack_paths"]: REPORT_THEME["red"],
-        SHEET_TITLES["risk_summary"]: REPORT_THEME["cyan"],
         SHEET_TITLES["operating_detail"]: REPORT_THEME["ink_soft"],
     }
     for worksheet in workbook.worksheets:

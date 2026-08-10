@@ -12,6 +12,8 @@ from parsers import parse_entities
 from reporting import save_report_outputs
 from utils import print_banner, print_metric_list, print_section, print_status
 
+CONSOLE_TOP_RISK_LIMIT = 12
+
 
 def main() -> None:
     settings = load_settings(validate=True)
@@ -101,7 +103,7 @@ def main() -> None:
         )
 
     print_section("Top Riesgos", "Principales hallazgos por frecuencia")
-    for item in parser_inventory[:12]:
+    for item in parser_inventory[:CONSOLE_TOP_RISK_LIMIT]:
         print_status(
             item["risk_type"],
             (
@@ -112,9 +114,19 @@ def main() -> None:
             ),
             "info",
         )
-    remaining = max(0, len(parser_inventory) - 12)
+    remaining = max(0, len(parser_inventory) - CONSOLE_TOP_RISK_LIMIT)
     if remaining:
-        print_status("Top Riesgos", f"{remaining} tipos adicionales omitidos en consola", "warning")
+        # Tono informativo, no de advertencia: es un limite de pantalla, no un
+        # problema de datos. Los tipos sin catalogar se reportan aparte, en la
+        # seccion de auditoria, como "Unknown risk types".
+        print_status(
+            "Top Riesgos",
+            (
+                f"Mostrando {CONSOLE_TOP_RISK_LIMIT} de {len(parser_inventory)} tipos. "
+                f"Los {remaining} restantes estan en la hoja Riesgos Prioritarios."
+            ),
+            "info",
+        )
 
     print_section("Archivos Generados")
     for name, path in output_files.items():

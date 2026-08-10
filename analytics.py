@@ -2,6 +2,8 @@
 
 from collections import Counter
 
+from actionability import ACTIONABILITY_DIRECT, PRIORITY_P1
+
 
 SEVERITY_ORDER = {
     "CRITICAL": 0,
@@ -12,6 +14,35 @@ SEVERITY_ORDER = {
     "UNKNOWN": 5,
     "": 5,
 }
+
+UNRANKED_SEVERITY = 5
+
+
+def severity_rank(value) -> int:
+    """Return the ordering rank of a severity label, worst first."""
+    return SEVERITY_ORDER.get(str(value or "UNKNOWN").upper(), UNRANKED_SEVERITY)
+
+
+def build_entity_key(row: dict) -> tuple[str, str, str]:
+    """Build the composite identity used across the pipeline to group an entity.
+
+    CrowdStrike returns an entityId, but it is only carried as far as the Falcon
+    deep links, so display name plus secondary identifier plus type is the only
+    identity available on parsed rows.
+    """
+    return (
+        str(row.get("entity", "") or ""),
+        str(row.get("secondary_identifier", "") or ""),
+        str(row.get("entity_type", "") or ""),
+    )
+
+
+def resolve_max_severity(severity_counter: Counter) -> str:
+    """Return the worst severity actually observed, or an explicit empty marker."""
+    observed = [severity for severity, count in severity_counter.items() if count]
+    if not observed:
+        return "Sin datos"
+    return str(min(observed, key=severity_rank)).upper()
 
 
 def build_executive_analytics(
@@ -48,13 +79,42 @@ def build_executive_analytics(
     severity_counter = Counter()
     entity_type_counter = Counter()
     parse_status_counter = Counter()
+    priority_counter = Counter()
+    actionability_counter = Counter()
+    distinct_entity_keys = set()
+    priority_direct_count = 0
     for row in parsed_risks:
         severity_counter[str(row.get("severity", "") or "UNKNOWN")] += 1
         entity_type_counter[str(row.get("entity_type", "") or "UNKNOWN")] += 1
         parse_status_counter[str(row.get("parse_status", "") or "unknown")] += 1
 
+        review_priority = str(row.get("review_priority", "") or "")
+        actionability_level = str(row.get("actionability_level", "") or "")
+        priority_counter[review_priority or "Sin prioridad"] += 1
+        actionability_counter[actionability_level or "Sin clasificar"] += 1
+
+        # Cruce de mayor valor operativo: alta prioridad y remediable sin
+        # investigacion previa. Es el frente de trabajo inmediato.
+        if review_priority == PRIORITY_P1 and actionability_level == ACTIONABILITY_DIRECT:
+            priority_direct_count += 1
+
+        # Misma clave compuesta que usa el resto del pipeline para identificar una
+        # entidad. entityId no esta disponible en las filas parseadas.
+        distinct_entity_keys.add(build_entity_key(row))
+
+    distinct_entities = len(distinct_entity_keys)
+    max_severity = resolve_max_severity(severity_counter)
+    high_critical_count = sum(
+        count
+        for severity, count in severity_counter.items()
+        if str(severity).upper() in {"HIGH", "CRITICAL"}
+    )
+
     top_risks = sorted(risk_counter, key=lambda item: item["count"], reverse=True)[:5]
-    top_families = family_counter.most_common(6)
+    # Se pasa el ranking completo de dominios: condense_families_for_chart limita la
+    # salida a 5 entradas por su cuenta, y truncar aqui haria que el bucket "Otras"
+    # perdiera la cola larga, dejando la tabla sin cuadrar contra total_risks.
+    top_families = family_counter.most_common()
     condensed_families = condense_families_for_chart(top_families)
     top_severities = severity_counter.most_common()
     top_entity_types = entity_type_counter.most_common(4)
@@ -82,19 +142,28 @@ def build_executive_analytics(
         ),
     ]
 
+    # Solo hallazgos derivados de los datos. La explicacion del metodo vive en la
+    # Nota Metodologica del ejecutivo, no compitiendo con los hallazgos por espacio.
     operational_highlights = [
+        (
+            f"La exposicion afecta {distinct_entities:,} entidades distintas, "
+            f"con severidad maxima observada {max_severity}."
+        ),
+        (
+            f"{priority_direct_count:,} hallazgos son de prioridad alta y accion directa, "
+            "por lo que pueden remediarse sin investigacion previa."
+        ),
         (
             f"Se identificaron {attack_path_count:,} rutas de ataque listas para "
             "revision de movimiento lateral y privilegios."
         ),
-        (
-            f"Quedan {parse_status_counter.get('requires_review', 0):,} casos que requieren "
-            "confirmacion manual antes de cerrar la atencion."
-        ),
-        (
-            "La priorizacion combina volumen, criticidad, accionabilidad y correlacion por entidad."
-        ),
     ]
+
+    if parse_status_counter.get("requires_review", 0):
+        operational_highlights.append(
+            f"Quedan {parse_status_counter['requires_review']:,} casos que requieren "
+            "confirmacion manual antes de cerrar la atencion."
+        )
 
     suggested_actions = build_suggested_actions(
         top_risks=top_risks,
@@ -115,6 +184,12 @@ def build_executive_analytics(
             "lead_risk_title": lead_risk["risk_title"],
             "lead_risk_percentage": lead_risk["percentage"],
             "top3_share": top3_share,
+            "distinct_entities": distinct_entities,
+            "max_severity": max_severity,
+            "high_critical_count": high_critical_count,
+            "priority_direct_count": priority_direct_count,
+            "priority_counts": dict(priority_counter),
+            "actionability_counts": dict(actionability_counter),
         },
         "top_risks": top_risks,
         "top_risk_chart_labels": [shorten_label(item["risk_title"], 28) for item in top_risks],
@@ -152,13 +227,17 @@ def build_suggested_actions(
             "Revisar las rutas de ataque para cortar relaciones de acceso y privilegios heredados."
         )
 
+    # El segundo riesgo por volumen suele ser una familia distinta a la del primero,
+    # asi que nombrarlo evita que el plan quede anclado a un solo frente.
+    if len(top_risks) > 1:
+        actions.append(
+            f"Abrir un frente paralelo sobre {top_risks[1]['risk_title']} "
+            f"({top_risks[1]['count']:,} hallazgos, {top_risks[1]['percentage']:.2f}%)."
+        )
+
     if audit_count:
         actions.append(
             "Validar internamente los casos no normalizados antes de cerrar la version de entrega."
-        )
-    else:
-        actions.append(
-            "El reporte esta listo para revision tecnica y coordinacion de remediacion."
         )
 
     return actions[:4]
@@ -177,12 +256,7 @@ def build_entity_correlation_rows(
         if family_filter and family not in family_filter:
             continue
 
-        key = (
-            str(row.get("entity", "") or ""),
-            str(row.get("secondary_identifier", "") or ""),
-            str(row.get("entity_type", "") or ""),
-        )
-        grouped.setdefault(key, []).append(row)
+        grouped.setdefault(build_entity_key(row), []).append(row)
 
     correlation_rows = []
     for (entity, secondary_identifier, entity_type), rows in grouped.items():
@@ -213,10 +287,7 @@ def build_entity_correlation_rows(
 
         highest_row = min(
             rows,
-            key=lambda row: SEVERITY_ORDER.get(
-                str(row.get("severity", "") or "UNKNOWN").upper(),
-                5,
-            ),
+            key=lambda row: severity_rank(row.get("severity")),
         )
         correlation_rows.append(
             {
@@ -237,7 +308,7 @@ def build_entity_correlation_rows(
     return sorted(
         correlation_rows,
         key=lambda row: (
-            SEVERITY_ORDER.get(str(row.get("highest_severity", "") or "UNKNOWN").upper(), 5),
+            severity_rank(row.get("highest_severity")),
             -int(row.get("distinct_risk_types", 0) or 0),
             -int(row.get("total_findings", 0) or 0),
             str(row.get("entity", "") or ""),
@@ -248,11 +319,7 @@ def build_entity_correlation_rows(
 def build_parsed_risk_correlation_index(parsed_risks: list[dict]) -> dict[tuple[str, str, str], dict]:
     grouped = {}
     for row in parsed_risks:
-        key = (
-            str(row.get("entity", "") or ""),
-            str(row.get("secondary_identifier", "") or ""),
-            str(row.get("entity_type", "") or ""),
-        )
+        key = build_entity_key(row)
         grouped.setdefault(key, []).append(row)
 
     index = {}
@@ -302,11 +369,7 @@ def enrich_parsed_risks_with_entity_correlation(parsed_risks: list[dict]) -> lis
     index = build_parsed_risk_correlation_index(parsed_risks)
     enriched = []
     for row in parsed_risks:
-        key = (
-            str(row.get("entity", "") or ""),
-            str(row.get("secondary_identifier", "") or ""),
-            str(row.get("entity_type", "") or ""),
-        )
+        key = build_entity_key(row)
         extras = index.get(key, {})
         enriched.append({**row, **extras})
     return enriched
